@@ -1,0 +1,121 @@
+{
+ "schema": "gpubench-record/1",
+ "device": "m1-max",
+ "os": "linux",
+ "os_version": "Aurora Fedora Remix 44",
+ "os_build": null,
+ "kernel": "7.3.0-53.fc44.aurora.aarch64",
+ "kernel_module": {
+  "name": "aurora",
+  "build_id": "954aef16d44b9cddad865b826ca0926582fb5118",
+  "srcversion": null,
+  "params": {
+   "g17_mesh_tvb_floor": "1",
+   "g18_app_a731": "0",
+   "g18_app_d514": "4294967295",
+   "g18_app_d62a": "1",
+   "g18_app_pool_test": "0",
+   "g18_app_preempt_mode": "1",
+   "g18_app_prepare_test": "0",
+   "g18_app_sma_pair": "393232",
+   "g18_app_sma_units": "0",
+   "g18_msaa4_fragment_word": "851977",
+   "m3_compute_batch_override": "0",
+   "m3_consistent_perf": "0",
+   "m3_mixed_batch": "0",
+   "m3_pipeline_depth": "0",
+   "m3_render_batch_budget_us": "18446744073709551615",
+   "m3_render_batch_override": "0",
+   "m3_render_internal_timestamps": "1",
+   "m3_render_stamp_coalesce": "0",
+   "m3_retire_mmio": "18446744073709551615"
+  }
+ },
+ "driver": {
+  "schema": "gpubench-info/1",
+  "api": "vulkan",
+  "device_name": "Apple M1 Max (G13C C0)",
+  "driver_name": "Borealis",
+  "driver_info": "Mesa 26.3.0-devel (git-932669a560), Borealis, derived from Honeykrisp",
+  "api_version": "1.4.363",
+  "driver_version": "0x6802063",
+  "vendor_id": "0x10005",
+  "device_id": "0x6001",
+  "timestamp_period_ns": 1,
+  "queue_count": 1,
+  "device_local_heap_bytes": 16541286400
+ },
+ "mesa_sha": "932669a",
+ "gpu": {
+  "name": "Apple M1 Max (G13C C0)"
+ },
+ "firmware": "480~10483__2026-10-07-21:",
+ "date_utc": "2026-12-05T21:02:47Z",
+ "host": "m1-max",
+ "suite_sha": "ccd294c",
+ "runner": {
+  "plans": "suite/plan.txt rt/plan.txt",
+  "chunks": "core-a,core-b,multi,feat",
+  "env": {
+   "GB_VERIFY": "1"
+  },
+  "duration_s": 185
+ },
+ "state_before": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 32300,
+   "thermal_zone1:cpu-e0-thermal": 60291,
+   "thermal_zone10:cpu-p13-thermal": 52107,
+   "thermal_zone11:cpu-p14-thermal": 52882,
+   "thermal_zone2:cpu-p00-thermal": 53560,
+   "thermal_zone3:cpu-p01-thermal": 51744,
+   "thermal_zone4:cpu-p02-thermal": 50532,
+   "thermal_zone5:cpu-p03-thermal": 52388,
+   "thermal_zone6:cpu-p04-thermal": 52160,
+   "thermal_zone7:cpu-p10-thermal": 52215,
+   "thermal_zone8:cpu-p11-thermal": 50409,
+   "thermal_zone9:cpu-p12-thermal": 52894
+  },
+  "cpufreq_khz": {
+   "policy0": 1704000,
+   "policy2": 828000,
+   "policy6": 2676000
+  },
+  "devfreq": {},
+  "loadavg": "2.24 3.53 3.96 2/1833 159835"
+ },
+ "state_after": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 32300,
+   "thermal_zone1:cpu-e0-thermal": 72838,
+   "thermal_zone10:cpu-p13-thermal": 67029,
+   "thermal_zone11:cpu-p14-thermal": 67179,
+   "thermal_zone2:cpu-p00-thermal": 66857,
+   "thermal_zone3:cpu-p01-thermal": 65854,
+   "thermal_zone4:cpu-p02-thermal": 65329,
+   "thermal_zone5:cpu-p03-thermal": 66326,
+   "thermal_zone6:cpu-p04-thermal": 66442,
+   "thermal_zone7:cpu-p10-thermal": 66872,
+   "thermal_zone8:cpu-p11-thermal": 68316,
+   "thermal_zone9:cpu-p12-thermal": 67581
+  },
+  "cpufreq_khz": {
+   "policy0": 2064000,
+   "policy2": 1980000,
+   "policy6": 600000
+  },
+  "devfreq": {},
+  "loadavg": "4.64 3.98 4.05 4/1939 162036"
+ },
+ "health": {
+  "gpu_log_lines": "",
+  "gpu_other_lines": "",
+  "desktop_alive": false,
+  "stopped": null
+ },
+ "notes": "J316c M1 Max; power profile balanced; baseline repeat 2 before linux#4509/#4582 (kernel 7.3.0-53)",
+ "publication": {
+  "host_label_normalized": true,
+  "measurements_unchanged": true
+ }
+}

@@ -25,6 +25,9 @@ REFERENCES = {
     'neo': dict(label='Neo', path='records/neo/macos/20261023-25G83',
                 results_sha256='cf60e2cb2810e63f53764c2f9bd3066b86e3907866763790ddb26e1c722b1270',
                 statuses={'ok': 207, 'skip': 2}),
+    'm1-max': dict(label='M1 Max', path='records/m1-max/macos/20261205-26B123',
+                   results_sha256='7486aed3af9c5e7a4827189d96d733c0ae6da552e703d9aa53f06065670bda79',
+                   statuses={'ok': 62, 'skip': 20}),
 }
 DEFAULT_DEVICE = 'neo'
 REFERENCE = ROOT / REFERENCES[DEFAULT_DEVICE]['path']

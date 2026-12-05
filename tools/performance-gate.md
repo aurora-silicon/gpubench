@@ -23,6 +23,7 @@ default is `neo`, so commands without `--device` behave as before.
 | `--device` | Reference | Results SHA-256 | Identities |
 | --- | --- | --- | --- |
 | `neo` (default) | `records/neo/macos/20261023-25G83` | `cf60e2cb2810e63f53764c2f9bd3066b86e3907866763790ddb26e1c722b1270` | 209: 207 ok, 2 skip |
+| `m1-max` | `records/m1-max/macos/20261205-26B123` | `7486aed3af9c5e7a4827189d96d733c0ae6da552e703d9aa53f06065670bda79` | 82: 62 ok, 20 skip |
 
 The Linux record and the reference must both name the selected device in
 `meta.json` (`device`); a Linux record from one device is never gated against
