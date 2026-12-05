@@ -473,8 +473,12 @@ gb_result_begin(struct gb_result *r, const struct gb_opts *o, enum gb_mode mode,
    gb_json_str(j, "lane", o->lane);
    gb_json_str(j, "test", o->test);
    gb_json_obj_begin(j, "params");
-   for (int i = 0; i < o->nparams; i++)
-      gb_json_str(j, o->params[i].key, o->params[i].val);
+   for (int i = 0; i < o->nparams; i++) {
+      const char *key = o->params[i].key;
+      const char *val = o->params[i].val;
+      if (gb_param(o, key, NULL) == val)
+         gb_json_str(j, key, val);
+   }
    for (const char *const *e = extra; e && *e; e++) {
       const char *eq = strchr(*e, '=');
       char k[64];

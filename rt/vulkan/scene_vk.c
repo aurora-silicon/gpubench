@@ -881,13 +881,13 @@ static int run_depth(scn *s, uint32_t depth)
    char therm0[2048], therm1[2048];
    rt_thermal_snapshot(therm0, sizeof(therm0));
    if (init_build(s) != VK_SUCCESS) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "initial acceleration-structure build failed");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "initial acceleration-structure build failed");
       return -1;
    }
    vk_stream st;
    vk_stream_ops ops = {s, record_frame, complete_frame};
    if (vk_stream_init(&st, c, depth, ops) != VK_SUCCESS) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "stream init failed");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "stream init failed");
       return -1;
    }
    vk_stream_stats un = {0}, tm = {0};
@@ -946,7 +946,7 @@ static int run_depth(scn *s, uint32_t depth)
    rt_thermal_snapshot(therm1, sizeof(therm1));
    if (vr != VK_SUCCESS) {
       snprintf(err, sizeof(err), "Vulkan error %d during the run", vr);
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, err);
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, err);
       vk_stream_stats_free(&un);
       vk_stream_stats_free(&tm);
       rt_vec_free(&win_low);
@@ -1068,7 +1068,7 @@ static int run_window(scn *s)
    int n = rt_window_run(w, s->r->window_s, window_record, s, s->out.img);
    rt_window_close(w);
    fprintf(stderr, "window: %d frames\n", n);
-   rt_result_skip(RT_TEST_SCENE, p, s->r->mode, RT_WIN_FRAMES, "interactive window mode: no record");
+   rt_result_skip(RT_TEST_SCENE, p, s->r, RT_WIN_FRAMES, "interactive window mode: no record");
    return 0;
 #else
    (void)s;
@@ -1081,19 +1081,19 @@ int rt_vk_scene(vk_ctx *c, const rt_params *p, const rt_run *r)
 {
    if (strcmp(r->mode, "queue")) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "rt.scene runs only in mode=queue");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "rt.scene runs only in mode=queue");
       return 0;
    }
    int nort = getenv("RTB_NO_RT") != NULL;
    if ((!c->has_as || !c->has_rq) && !nort) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "device lacks VK_KHR_acceleration_structure/ray_query");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "device lacks VK_KHR_acceleration_structure/ray_query");
       return 0;
    }
    if (nort) fprintf(stderr, "RTB_NO_RT: debug run without acceleration structures or rays\n");
    if (p->trace_mode == RT_TRACE_PIPELINE && !c->has_rtp) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "device lacks VK_KHR_ray_tracing_pipeline");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "device lacks VK_KHR_ray_tracing_pipeline");
       return 0;
    }
    scn *s = calloc(1, sizeof(scn));
@@ -1124,7 +1124,7 @@ int rt_vk_scene(vk_ctx *c, const rt_params *p, const rt_run *r)
    if (vr != VK_SUCCESS) {
       char e[128];
       snprintf(e, sizeof(e), "setup failed (Vulkan error %d)", vr);
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r->mode, r->depths[d], e);
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r, r->depths[d], e);
       rc = 0;
    } else if (r->window) {
       rc = run_window(s) ? 1 : 0;

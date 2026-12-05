@@ -743,7 +743,7 @@ static int scene_depth(mscene *s, uint32_t depth)
    s->census = 0;
    const char *therm0 = thermal_state();
    if (init_build(s)) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "initial acceleration-structure build failed");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "initial acceleration-structure build failed");
       return -1;
    }
    s->tick = tick_ns();
@@ -802,7 +802,7 @@ static int scene_depth(mscene *s, uint32_t depth)
       }
    }
    if (rc) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "Metal command buffer error during the run");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "Metal command buffer error during the run");
       stats_free(&un); stats_free(&tm); rt_vec_free(&win_low);
       return -1;
    }
@@ -905,16 +905,16 @@ static int scene_depth(mscene *s, uint32_t depth)
 static int run_scene(const rt_params *p, const rt_run *r)
 {
    if (strcmp(r->mode, "queue")) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "rt.scene runs only in mode=queue");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "rt.scene runs only in mode=queue");
       return 0;
    }
    if (!g_dev.supportsRaytracing) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "device lacks ray tracing");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "device lacks ray tracing");
       return 0;
    }
    if (p->trace_mode == RT_TRACE_PIPELINE) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "Metal has no ray-tracing pipeline (trace=pipeline is Vulkan only)");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "Metal has no ray-tracing pipeline (trace=pipeline is Vulkan only)");
       return 0;
    }
    mscene *s = calloc(1, sizeof(mscene));
@@ -929,7 +929,7 @@ static int run_scene(const rt_params *p, const rt_run *r)
            (unsigned long long)s->sc.instanced_tris, s->sc.ninst, s->sc.nmeshes);
    uint64_t t0 = rt_now_ns();
    if (create_scene(s, maxd)) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r->mode, r->depths[d], "setup failed");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r, r->depths[d], "setup failed");
    } else {
       fprintf(stderr, "setup %.1f ms\n", (rt_now_ns() - t0) / 1e6);
       for (uint32_t d = 0; d < r->ndepths; d++)
@@ -1189,7 +1189,7 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
    uint64_t t0 = rt_now_ns();
    if ((test == RT_TEST_ASBUILD ? setup_asbuild(&m, depth)
         : test == RT_TEST_TRAV ? setup_trav(&m, depth) : setup_rays(&m, depth))) {
-      rt_result_fail(test, p, r->mode, depth, "setup failed");
+      rt_result_fail(test, p, r, depth, "setup failed");
       return -1;
    }
    mtl_stream st = {.depth = depth, .next = 1, .unretained = 1, .user = &m,
@@ -1210,7 +1210,7 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
       memcpy(&m.compacted, sz.contents, 8);
    }
    if (rc) {
-      rt_result_fail(test, p, r->mode, depth, "Metal command buffer error during the run");
+      rt_result_fail(test, p, r, depth, "Metal command buffer error during the run");
       stats_free(&un); stats_free(&tm);
       return -1;
    }
@@ -1291,24 +1291,24 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
 static int run_micro(const rt_params *p, const rt_run *r, int test)
 {
    if (strcmp(r->mode, "queue")) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r->mode, r->depths[d], "rt micro-tests run only in mode=queue");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r, r->depths[d], "rt micro-tests run only in mode=queue");
       return 0;
    }
    if (!g_dev.supportsRaytracing) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r->mode, r->depths[d], "device lacks ray tracing");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r, r->depths[d], "device lacks ray tracing");
       return 0;
    }
    if (test == RT_TEST_ASBUILD && strcmp(p->kind, "blas") && strcmp(p->kind, "refit") && strcmp(p->kind, "tlas")) {
-      rt_result_fail(test, p, r->mode, r->depths[0], "kind must be blas, refit or tlas");
+      rt_result_fail_depths(test, p, r, "kind must be blas, refit or tlas");
       return 0;
    }
    if (test == RT_TEST_RAYS && strcmp(p->kind, "coherent") && strcmp(p->kind, "incoherent")) {
-      rt_result_fail(test, p, r->mode, r->depths[0], "kind must be coherent or incoherent");
+      rt_result_fail_depths(test, p, r, "kind must be coherent or incoherent");
       return 0;
    }
    if (test == RT_TEST_TRAV && strcmp(p->kind, "miss") && strcmp(p->kind, "single") && strcmp(p->kind, "comb") &&
        strcmp(p->kind, "grid") && strcmp(p->kind, "gap")) {
-      rt_result_fail(test, p, r->mode, r->depths[0], "kind must be miss, single, comb, grid or gap");
+      rt_result_fail_depths(test, p, r, "kind must be miss, single, comb, grid or gap");
       return 0;
    }
    for (uint32_t d = 0; d < r->ndepths; d++)
@@ -1618,7 +1618,7 @@ static int asupdate_depth(const rt_params *p, const rt_run *r, uint32_t depth)
    if (depth > MAXD) depth = MAXD;
    uint64_t t0 = rt_now_ns();
    if (asu_setup(&m, depth)) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, depth, "setup failed");
+      rt_result_fail(RT_TEST_ASUPDATE, p, r, depth, "setup failed");
       asu_free(&m);
       return -1;
    }
@@ -1638,7 +1638,7 @@ static int asupdate_depth(const rt_params *p, const rt_run *r, uint32_t depth)
       if (!rc) rc = asu_check(&m, st.done & 1, &chk, &guard_bad);
    }
    if (rc) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, depth, "Metal command buffer error during the run");
+      rt_result_fail(RT_TEST_ASUPDATE, p, r, depth, "Metal command buffer error during the run");
       stats_free(&un); stats_free(&tm);
       asu_free(&m);
       return -1;
@@ -1712,23 +1712,23 @@ static int asupdate_depth(const rt_params *p, const rt_run *r, uint32_t depth)
 static int run_asupdate(const rt_params *p, const rt_run *r)
 {
    if (strcmp(r->mode, "queue")) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_ASUPDATE, p, r->mode, r->depths[d], "rt.asupdate runs only in mode=queue");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_ASUPDATE, p, r, r->depths[d], "rt.asupdate runs only in mode=queue");
       return 0;
    }
    if (!g_dev.supportsRaytracing) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_ASUPDATE, p, r->mode, r->depths[d], "device lacks ray tracing");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_ASUPDATE, p, r, r->depths[d], "device lacks ray tracing");
       return 0;
    }
    if (strcmp(p->place, "packed") && strcmp(p->place, "separate")) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, r->depths[0], "place must be packed or separate");
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "place must be packed or separate");
       return 0;
    }
    if (strcmp(p->op, "refit") && strcmp(p->op, "build")) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, r->depths[0], "op must be refit or build");
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "op must be refit or build");
       return 0;
    }
    if (p->count < 1 || p->count > RT_ASU_MAX_COUNT) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, r->depths[0], "count must be 1..1024");
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "count must be 1..1024");
       return 0;
    }
    for (uint32_t d = 0; d < r->ndepths; d++)

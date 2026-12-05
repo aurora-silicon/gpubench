@@ -527,7 +527,7 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, uint32_t dept
    if (vr != VK_SUCCESS) {
       char e[96];
       snprintf(e, sizeof(e), "setup failed (Vulkan error %d)", vr);
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, depth, e);
+      rt_result_fail(RT_TEST_ASUPDATE, p, r, depth, e);
       teardown(&m);
       return -1;
    }
@@ -549,7 +549,7 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, uint32_t dept
    if (vr != VK_SUCCESS) {
       char e[96];
       snprintf(e, sizeof(e), "Vulkan error %d during the run", vr);
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, depth, e);
+      rt_result_fail(RT_TEST_ASUPDATE, p, r, depth, e);
       teardown(&m);
       vk_stream_stats_free(&un);
       vk_stream_stats_free(&tm);
@@ -627,24 +627,24 @@ int rt_vk_asupdate(vk_ctx *c, const rt_params *p, const rt_run *r)
 {
    if (strcmp(r->mode, "queue")) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_ASUPDATE, p, r->mode, r->depths[d], "rt.asupdate runs only in mode=queue");
+         rt_result_skip(RT_TEST_ASUPDATE, p, r, r->depths[d], "rt.asupdate runs only in mode=queue");
       return 0;
    }
    if (!c->has_as || !c->has_rq) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_ASUPDATE, p, r->mode, r->depths[d], "device lacks VK_KHR_acceleration_structure/ray_query");
+         rt_result_skip(RT_TEST_ASUPDATE, p, r, r->depths[d], "device lacks VK_KHR_acceleration_structure/ray_query");
       return 0;
    }
    if (strcmp(p->place, "packed") && strcmp(p->place, "separate")) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, r->depths[0], "place must be packed or separate");
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "place must be packed or separate");
       return 0;
    }
    if (strcmp(p->op, "refit") && strcmp(p->op, "build")) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, r->depths[0], "op must be refit or build");
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "op must be refit or build");
       return 0;
    }
    if (p->count < 1 || p->count > RT_ASU_MAX_COUNT) {
-      rt_result_fail(RT_TEST_ASUPDATE, p, r->mode, r->depths[0], "count must be 1..1024");
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "count must be 1..1024");
       return 0;
    }
    for (uint32_t d = 0; d < r->ndepths; d++)

@@ -141,6 +141,27 @@ def test_suite_runner_preserves_executor_failures(tmp_path):
     assert not list(out.glob(".executor.*"))
 
 
+@pytest.mark.parametrize(("limit", "timer_error"), [("1", False), ("150ms", True)])
+def test_suite_runner_stops_executor_when_timer_expires_or_fails(tmp_path, monkeypatch, limit, timer_error):
+    monkeypatch.setenv("GB_LINE_TIMEOUT", limit)
+    plan = tmp_path / "plan.txt"
+    plan.write_text("quick suite render.draws\n")
+    executor = tmp_path / "gpubench-d3d12"
+    executor.write_text("#!/bin/sh\nexec sleep 3\n")
+    executor.chmod(0o755)
+    out = tmp_path / "records"
+
+    result = subprocess.run(
+        ["bash", str(TOOLS / "run-suite.sh"), "--api", "d3d12", "--bin", str(tmp_path),
+         "--out", str(out), "--plans", str(plan)],
+        check=True, capture_output=True, text=True, timeout=10,
+    )
+    rows = [json.loads(line) for line in (out / "results.jsonl").read_text().splitlines()]
+    assert [(row["depth"], row["status"]) for row in rows] == [(1, "fail"), (4, "fail")]
+    assert all("code 137" in row["error"] for row in rows)
+    assert ("sleep" in result.stderr) == timer_error
+
+
 @pytest.mark.parametrize(
     "runner, api",
     [("run-linux.sh", "vk"), ("run-linux.sh", "gl"), ("run-linux.sh", "d3d12"), ("run-macos.sh", "mtl")],
@@ -261,6 +282,123 @@ def test_suite_runner_maps_a_lane_named_after_the_api_to_its_executor(tmp_path, 
     )
 
     assert result.stdout.strip() == f"{executor} --test render.draws --depths 1 --verify"
+
+
+@pytest.mark.parametrize(("plan_lane", "lane_option", "partial"),
+                         [("suite", "", False), ("d3d12", "", True), ("suite", "--lane experiment ", True)])
+@pytest.mark.parametrize("depth_option", ["", "--depths +01,4,"])
+def test_d3d_executor_exit_keeps_missing_depths_and_parameters(tmp_path, plan_lane, lane_option,
+                                                               partial, depth_option):
+    plan = tmp_path / "plan.txt"
+    plan.write_text(f"draws {plan_lane} render.draws {lane_option}--param mode=direct {depth_option}\n")
+    executor = tmp_path / "gpubench-d3d12"
+    lane = "experiment" if lane_option else "suite"
+    row = {"info": {"depth": 4}, "lane": lane, "test": "render.draws", "depth": 1, "status": "ok"}
+    prefix = "printf '%s\\n' '" + json.dumps(row) + "'\n" if partial else ""
+    executor.write_text("#!/bin/sh\n" + prefix + "exit 139\n")
+    executor.chmod(0o755)
+    out = tmp_path / "records"
+    subprocess.run(
+        ["bash", str(TOOLS / "run-suite.sh"), "--api", "d3d12", "--bin", str(tmp_path),
+         "--out", str(out), "--plans", str(plan)],
+        check=True, capture_output=True, text=True, timeout=10,
+    )
+    lines = (out / "results.jsonl").read_text().splitlines()
+    rows = [json.loads(line) for line in lines]
+    if partial:
+        assert lines[0] == json.dumps(row)
+    assert [item["depth"] for item in rows] == [1, 4]
+    assert [item["status"] for item in rows] == ["ok" if partial else "fail", "fail"]
+    assert all(item["lane"] == lane for item in rows)
+    for item in rows:
+        if item["status"] == "fail":
+            assert item["params"] == {"mode": "direct"}
+            assert item["mode"] == "queue"
+            assert item["invocation"]["chunk"] == "draws"
+
+
+def test_d3d_executor_exit_respects_depth_list_limit(tmp_path):
+    plan = tmp_path / "plan.txt"
+    depths = ",".join(str(depth) for depth in range(1, 18))
+    plan.write_text(f"core suite render.draws --depths {depths}\n")
+    executor = tmp_path / "gpubench-d3d11"
+    completed = [{"test": "render.draws", "depth": depth, "status": "fail" if depth == 1 else "ok"}
+                 for depth in range(1, 17)]
+    lines = [json.dumps(row) for row in completed]
+    executor.write_text("#!/bin/sh\nprintf '%s\\n' " + " ".join(f"'{line}'" for line in lines) + "\nexit 1\n")
+    executor.chmod(0o755)
+    out = tmp_path / "records"
+    subprocess.run(["bash", str(TOOLS / "run-suite.sh"), "--api", "d3d11", "--bin", str(tmp_path),
+                    "--out", str(out), "--plans", str(plan)],
+                   check=True, capture_output=True, text=True, timeout=10)
+    assert (out / "results.jsonl").read_text().splitlines() == lines
+
+
+@pytest.mark.parametrize(("mode", "depth_option", "status", "failed_depth", "exit_code"), [
+    ("queue", "--depths 1,1", "ok", 1, 2),
+    ("procs", "", "skip", 4, 143),
+    ("queues", "--depths 1,8", "skip", 8, 143),
+])
+def test_d3d_executor_exit_accounts_for_each_attempt(tmp_path, mode, depth_option, status,
+                                                     failed_depth, exit_code):
+    plan = tmp_path / "plan.txt"
+    plan.write_text(f"draws suite render.draws --mode {mode} --param mode=direct {depth_option}\n")
+    executor = tmp_path / "gpubench-d3d12"
+    row = {"lane": "suite", "test": "render.draws", "params": {"mode": "direct"},
+           "mode": mode, "depth": 1, "status": status}
+    completed = json.dumps(row)
+    executor.write_text(f"#!/bin/sh\nprintf '%s\\n' '{completed}'\nexit {exit_code}\n")
+    executor.chmod(0o755)
+    out = tmp_path / "records"
+    subprocess.run(["bash", str(TOOLS / "run-suite.sh"), "--api", "d3d12", "--bin", str(tmp_path),
+                    "--out", str(out), "--plans", str(plan)],
+                   check=True, capture_output=True, text=True, timeout=10)
+    existing, failed = (out / "results.jsonl").read_text().splitlines()
+    assert existing == completed
+    assert json.loads(failed).items() >= dict(row, depth=failed_depth, status="fail").items()
+
+
+def test_direct3d_fixed_depths_on_early_exit(tmp_path):
+    plan = tmp_path / "plan.txt"
+    plan.write_text("core suite sync.signal --param kind=host --param kind=queue --depths 1,4\n"
+                    "core suite sync.signal --param kind=queue --param kind=host --depths 1,4\n"
+                    "core suite compile.pso --param kind=compute --param count=32\n"
+                    "core suite compile.pso --param kind=graphics --param count=32\n")
+    executor = tmp_path / "gpubench-d3d12"
+    completed = {"lane": "suite", "test": "sync.signal", "params": {"kind": "host", "work": "compute.light"},
+                 "depth": 1, "mode": "queue", "status": "fail"}
+    executor.write_text("#!/bin/sh\ncase \"$*\" in *'kind=host --param kind=queue'*) printf '%s\\n' '" + json.dumps(completed)
+                        + "' ;; esac\nexit 1\n")
+    executor.chmod(0o755)
+    out = tmp_path / "records"
+    subprocess.run(["bash", str(TOOLS / "run-suite.sh"), "--api", "d3d12", "--bin", str(tmp_path),
+                    "--out", str(out), "--plans", str(plan)],
+                   check=True, capture_output=True, text=True, timeout=10)
+    lines = (out / "results.jsonl").read_text().splitlines()
+    rows = [json.loads(line) for line in lines]
+    assert rows[0] == completed
+    assert [(row["test"], row["params"]["kind"], row["mode"], row["depth"]) for row in rows] == [
+        ("sync.signal", "host", "queue", 1), ("sync.signal", "queue", "queues", 2),
+        ("compile.pso", "compute", "queue", 1), ("compile.pso", "graphics", "queue", 1),
+    ]
+    assert rows[1]["params"]["work"] == "compute.light"
+    assert lines[1].split('"invocation"')[0].count('"kind"') == 1
+
+
+def test_runtime_failure_quotes_invocation_control_characters(tmp_path):
+    tag = 'tag\x1b"ñ'
+    plan = tmp_path / "plan.txt"
+    plan.write_text(f"core rt rt.scene --tag {tag}\n")
+    executor = tmp_path / "gpubench-rt-vk"
+    executor.write_text("#!/bin/sh\nexit 2\n")
+    executor.chmod(0o755)
+    out = tmp_path / "records"
+    subprocess.run(["bash", str(TOOLS / "run-suite.sh"), "--api", "vk", "--bin", str(tmp_path),
+                    "--out", str(out), "--plans", str(plan)],
+                   check=True, capture_output=True, text=True, timeout=10)
+    row = json.loads((out / "results.jsonl").read_text())
+    assert row["invocation"]["options"] == f"--tag {tag}"
+    assert row["lane"] == "rt" and row["depth"] == 0
 
 
 @pytest.mark.parametrize("setting,flag", [(None, True), ("1", True), ("0", False)])
