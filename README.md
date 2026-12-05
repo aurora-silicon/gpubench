@@ -54,7 +54,7 @@ Set `GB_COOLDOWN_CMD` to a script to run before each chunk, for example one that
 
 For a short functional run, set `GB_WARMUP_MS=20 GB_RUNS=1 GB_RUN_MS=40 GB_TIMED_RUNS=1`. Keep those results separate from measured runs.
 
-The optional [GL/GLES executor](suite/gl/README.md) runs matched render and compute workloads through headless EGL. Build with `-DGB_BUILD_GL=ON`; use `MESA_LOADER_DRIVER_OVERRIDE=asahi` or `zink` to select the Mesa GL driver. `tools/run-linux.sh --api gl` writes a GL record from the two GL plans, and `--api d3d11` or `--api d3d12` a Direct3D record from `suite/plan-d3d.txt` (see [suite/d3d11](suite/d3d11/README.md)).
+The optional [GL/GLES executor](suite/gl/README.md) runs matched render and compute workloads through headless EGL. Build with `-DGB_BUILD_GL=ON`; use `MESA_LOADER_DRIVER_OVERRIDE=aurora` or `zink` to select the Mesa GL driver. `tools/run-linux.sh --api gl` writes a GL record from the two GL plans, and `--api d3d11` or `--api d3d12` a Direct3D record from `suite/plan-d3d.txt` (see [suite/d3d11](suite/d3d11/README.md)).
 
 ## Layout
 
