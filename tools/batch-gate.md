@@ -9,7 +9,7 @@ Use the same `gpubench-gl` and `gpubench-vk` binaries for both arms. Stage the b
   "GBM_BACKENDS_PATH": "/stage/a/usr/lib64/gbm",
   "__EGL_VENDOR_LIBRARY_FILENAMES": "/stage/a/egl.json",
   "VK_DRIVER_FILES": "/stage/a/icd.json",
-  "MESA_LOADER_DRIVER_OVERRIDE": "asahi",
+  "MESA_LOADER_DRIVER_OVERRIDE": "aurora",
   "MESA_SHADER_CACHE_DIR": "/stage/a/cache"
 }
 ```

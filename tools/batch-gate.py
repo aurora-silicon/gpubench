@@ -45,6 +45,7 @@ def arm_error(arm, message):
 
 
 # Kernel MESSAGE only (no hostname). Ignore firmware inventory at boot.
+# LEGACY-ASAHI(2027-02-28): asahi matches kernels from before the rename.
 GPU_SOURCE = re.compile(r"\.gpu: |^(?:aurora|asahi)(?:-g1[3-8]\w*)?[: ]|^G1[3-8]\w*: ", re.I)
 GPU_EVENT = re.compile(r"GPU work .*failed|ETIMEDOUT|lost device|device lost|client failed|"
                        r"timed? ?out|\bfault|pagefault|unhealthy|channel.?error|firmware (?:crash|panic)|"
