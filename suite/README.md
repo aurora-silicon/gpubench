@@ -42,6 +42,14 @@ Workload patterns found by game-driven driver fixes run from their own plan, `su
 reference rows: `tools/run-suite.sh --api vk --bin build/bin --out RECORD --plans suite/plan-games.txt`
 (`--api mtl` on macOS).
 
+The Direct3D and OpenGL default plans pair with Metal cases from `suite/plan-90pct.txt`,
+`suite/plan-90pct-w2.txt` and `suite/plan-metal-refs.txt`, which adds the cases the other two do
+not record. Capture the three in one run, so every case is recorded once:
+`tools/run-macos.sh --plans "suite/plan-90pct.txt suite/plan-90pct-w2.txt suite/plan-metal-refs.txt"`.
+The header of `suite/plan-metal-refs.txt` lists the Direct3D and OpenGL cases that have no Metal
+workload, and the pairs that time different work (`compile.pso`, and Direct3D 12
+`transfer.ops kind=mipchain`). `tools/compare.py` shows those pairs without a ratio.
+
 The optional [GL/GLES executor](gl/README.md) covers the render and compute subset with the same sizes, warm-up, windows, and statistics. It also adds matched Vulkan `render.heavy kind=opaque` and `kind=texture` cases. See its documentation for supported modes and API comparison limits.
 
 Present/swapchain is not covered yet (headless first).

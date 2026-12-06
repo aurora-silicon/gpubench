@@ -1,0 +1,46 @@
+# gpubench Metal references for the Direct3D and OpenGL default plans.
+#
+# A Direct3D (suite/plan-d3d.txt, suite/plan-d3d12.txt) or OpenGL
+# (suite/plan-gl-90pct.txt, suite/plan-gl-90pct-w2.txt) result pairs with the Metal
+# result of the same case identity: lane, test, parameters, mode, tag, stamps and depth.
+# suite/plan-90pct.txt and suite/plan-90pct-w2.txt already define most of those Metal
+# cases. This plan adds only the ones they do not. Capture the three plans in one run,
+# so every case is recorded once:
+#   tools/run-macos.sh --plans "suite/plan-90pct.txt suite/plan-90pct-w2.txt suite/plan-metal-refs.txt"
+# suite/plan.txt and rt/plan.txt are not changed, so the 209-row
+# tools/performance-gate.py reference is unchanged.
+#
+# The Direct3D render.shadow lines leave fmt and inst at the executors' defaults
+# (d32f, 2048). Their parameters differ from the OpenGL spelling in
+# suite/plan-90pct-w2.txt, but both run the same workload. transfer.ops kind=mipchain
+# runs at depth 4 here: the Direct3D plan uses depths 1 and 4, and plan-90pct-w2.txt
+# already records depths 1 and 2.
+#
+# These cases pair by identity but time different work, so they are not comparable.
+# tools/compare.py shows their medians without a ratio and leaves them out of the gaps:
+#   compile.pso on Direct3D 11, Direct3D 12 and OpenGL: Direct3D times each compile
+#     together with a Dispatch or Draw, a flush and a wait for the GPU; OpenGL times
+#     GLSL parse and link with no GPU work; Metal only specialises and compiles into
+#     a binary archive.
+#   transfer.ops kind=mipchain on Direct3D 12: the app writes each of the 11 mip levels
+#     with its own render pass and barriers; Metal uses generateMipmaps. Direct3D 11
+#     GenerateMips and OpenGL glGenerateMipmap are comparable.
+#
+# These Direct3D and OpenGL cases have no Metal case with the same workload:
+#   render.draws direct, instanced and indirect: no Metal render.draws case.
+#   render.draws mode=mdi: OpenGL multi-draw indirect has no Metal entry point.
+#   render.heavy kind=opaque and kind=fill msaa=4: Metal render.heavy has only
+#     kind=fill and kind=geom, without msaa.
+#   compute.image: no Metal compute.image case.
+#   sync.finish: glFinish and glClientWaitSync host waits.
+#   render.deferred mode=split: Direct3D 12 split command lists.
+#
+# tools/tests/test_metal_reference_plan.py keeps this file in step with those plans.
+# A paired line names every parameter the executors accept, except the defaults that
+# test lists and checks against the executor sources. Lines repeat no parameter and
+# carry no run controls (--warmup-ms, --runs, --run-ms, --timed-runs, --timestamps).
+#
+# chunk        lane   test             arguments
+ref-gfx-b      suite  render.shadow    --param mode=depth_only --param res=2048 --depths 1,2
+ref-gfx-b      suite  render.shadow    --param mode=alpha_test --param res=2048 --depths 1,2
+ref-xfer       suite  transfer.ops     --param kind=mipchain --depths 4
