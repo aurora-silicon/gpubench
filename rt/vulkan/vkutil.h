@@ -36,7 +36,7 @@ typedef struct vk_ctx {
    VkPhysicalDevice phys;
    VkDevice dev;
    VkQueue queue;
-   uint32_t qfam;
+   uint32_t qfam, timestamp_valid_bits;
    VkPhysicalDeviceProperties props;
    VkPhysicalDeviceMemoryProperties memprops;
    VkPhysicalDeviceAccelerationStructurePropertiesKHR asprops;

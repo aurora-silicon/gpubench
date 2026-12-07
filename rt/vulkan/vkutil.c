@@ -95,6 +95,7 @@ VkResult vk_ctx_init(vk_ctx *c, int device_index, int want_rtp, int want_stats, 
       if ((qf[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) ==
           (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) {
          c->qfam = i;
+         c->timestamp_valid_bits = qf[i].timestampValidBits;
          break;
       }
    free(qf);

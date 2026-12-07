@@ -11,7 +11,8 @@ layout(std430, set = 0, binding = 6) readonly buffer IB { uint indices[]; };
 layout(std430, set = 0, binding = 7) readonly buffer IN { InstInfo info[]; };
 layout(std430, set = 0, binding = 8) readonly buffer XF { Xform xf[]; };
 layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D o_rt;
-layout(std430, set = 0, binding = 10) buffer CNT { uint counters[4]; };
+// Ray counters, then the census frame's check records (common/rtcheck.h).
+layout(std430, set = 0, binding = 10) buffer CNT { uint counters[4]; uint check[]; };
 
 // Interpolated UV of triangle prim of instance inst (alpha test and shading).
 vec2 hit_uv(InstInfo ii, uint prim, vec2 b)

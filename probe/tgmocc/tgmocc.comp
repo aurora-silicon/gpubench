@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 450
+// Measures how many workgroups are resident at once for a given
+// threadgroup-memory footprint (SH_WORDS * 4 bytes per workgroup).
+layout(local_size_x_id = 0) in;
+layout(constant_id = 1) const uint SH_WORDS = 1;
+
+shared uint sh[SH_WORDS];
+
+layout(std430, binding = 0) buffer Counters {
+   uint live;
+   uint max_active;
+   uint sink;
+   uint done;
+} c;
+
+layout(push_constant) uniform Push {
+   uint spin;
+} p;
+
+void main()
+{
+   uint lid = gl_LocalInvocationIndex;
+   uint wg = gl_WorkGroupSize.x;
+   for (uint i = lid; i < SH_WORDS; i += wg)
+      sh[i] = i ^ gl_WorkGroupID.x;
+   barrier();
+
+   if (lid == 0) {
+      uint a = atomicAdd(c.live, 1u) + 1u;
+      atomicMax(c.max_active, a);
+   }
+
+   uint x = sh[(lid * 7u) % SH_WORDS];
+   for (uint i = 0; i < p.spin; ++i)
+      x = x * 1664525u + 1013904223u;
+
+   barrier();
+   if (lid == 0) {
+      atomicAdd(c.live, 0xffffffffu);
+      atomicAdd(c.done, 1u);
+   }
+   // Keep the spin observable without a racing plain store: lanes that
+   // all reach the magic value combine their writes atomically.
+   if (x == 0x12345678u)
+      atomicAdd(c.sink, x + sh[(lid * 13u) % SH_WORDS]);
+}

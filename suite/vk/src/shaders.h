@@ -64,6 +64,14 @@ GB_SHADER(corner_ring_comp)
 GB_SHADER(desc_search_comp)
 GB_SHADER(chain_step_comp)
 GB_SHADER(msaa_merge_frag)
+GB_SHADER(pass_chain_frag)
+/* Game-derived shaders */
+GB_SHADER(tile_reduce8_comp)
+GB_SHADER(tile_reduce16_comp)
+GB_SHADER(tile_reduce32_comp)
+GB_SHADER(small_dispatch_p0_comp)
+GB_SHADER(small_dispatch_p32_comp)
+GB_SHADER(small_dispatch_p128_comp)
 #undef GB_SHADER
 
 #define GB_SPV(n) n, n##_size

@@ -31,6 +31,7 @@ struct gb_opts {
    int warmup_ms, runs, run_ms;
    int timed_runs;            /* windows in the timed pass */
    bool timestamps;
+   bool verify;
    int device;
    bool info, list;
    /* child-process protocol (mode=procs) */
@@ -114,12 +115,23 @@ struct gb_check {
    uint32_t crc, expected;
 };
 uint32_t gb_crc32(const void *data, size_t bytes);
+/* Continues a CRC-32: gb_crc32(ab) == gb_crc32_update(gb_crc32(a), b). */
+uint32_t gb_crc32_update(uint32_t crc, const void *data, size_t bytes);
+float gb_alu_reference(uint32_t index);
 /* Compares `got` with `want` (count 32-bit words each) and logs the first
  * difference. `expected_crc` is the CRC-32 of `want`. */
 void gb_check_words(struct gb_check *chk, const uint32_t *got, const uint32_t *want, uint32_t expected_crc,
                     size_t count);
 /* Writes the "check" object; call after the metrics, before gb_result_finish. */
 void gb_result_check(struct gb_result *r, const struct gb_check *chk);
+/* Writes {"exempt": true, "reason": ...} for a workload with no output to check. */
+void gb_result_check_exempt(struct gb_result *r, const char *reason);
+/* Combines checks of independent outputs (queues, processes): valid when all
+ * are, CRCs chained in order. A check that was not done is ignored. */
+void gb_check_join(struct gb_check *acc, const struct gb_check *chk);
+/* Combines checks of the same output after successive passes: keeps the first
+ * failure, otherwise the latest check. */
+void gb_check_then(struct gb_check *acc, const struct gb_check *chk);
 
 /* ---- thread barrier (portable) ---- */
 struct gb_barrier;
@@ -158,7 +170,19 @@ struct gb_pass {
    struct gb_samples latency, submit_cpu, record_cpu, gpu, gap;
    uint64_t submits;
    bool timed, failed;
+   struct gb_check check;
 };
+/* Workloads with private slot outputs drain and check each measured window separately. */
+struct gb_run_step {
+   uint64_t warm_ns, win_ns;
+   int nwin, window;
+   bool timed, warm_only;
+};
+bool gb_run_step(const struct gb_opts *o, bool timestamps, bool split_windows, int index, struct gb_run_step *s);
+void gb_collect_step(struct gb_pass *out, struct gb_pass *part, const struct gb_run_step *s);
+int gb_measure_children(const struct gb_opts *o, struct gb_child *ch, int n, bool timed, bool split_windows,
+                        struct gb_pass *u, struct gb_pass *ti);
+void gb_merge_check(struct gb_check *out, const struct gb_check *part);
 void gb_pass_free(struct gb_pass *p);
 void gb_pass_merge(struct gb_pass *dst, const struct gb_pass *src);
 /* us_per_submit per window */

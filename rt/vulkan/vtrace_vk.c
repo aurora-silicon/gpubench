@@ -6,7 +6,7 @@
 
 static VkPipelineLayout g_layout;
 
-VkResult rt_vtrace_create(rt_vtrace *v, vk_ctx *c, VkPipelineLayout layout)
+VkResult rt_vtrace_create(rt_vtrace *v, vk_ctx *c, VkPipelineLayout layout, int check)
 {
    memset(v, 0, sizeof(*v));
    g_layout = layout;
@@ -16,13 +16,18 @@ VkResult rt_vtrace_create(rt_vtrace *v, vk_ctx *c, VkPipelineLayout layout)
                                                    VK_SHADER_STAGE_ANY_HIT_BIT_KHR};
    VkShaderModule mods[5];
    VkPipelineShaderStageCreateInfo st[5];
+   /* check: the census frame's variant (rtshade.glsl CHECK, specialization constant 0 of the raygen shader) */
+   VkBool32 chk = check ? VK_TRUE : VK_FALSE;
+   VkSpecializationMapEntry me = {0, 0, sizeof(VkBool32)};
+   VkSpecializationInfo si = {1, &me, sizeof(chk), &chk};
    for (int i = 0; i < 5; i++) {
       const vk_spv *x = vk_find_spv(names[i]);
       VKC(vk_shader(c, x->code, x->size, &mods[i]));
       st[i] = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                 .stage = stages[i],
                                                 .module = mods[i],
-                                                .pName = "main"};
+                                                .pName = "main",
+                                                .pSpecializationInfo = i == 0 ? &si : NULL};
    }
    VkRayTracingShaderGroupCreateInfoKHR g[4];
    for (int i = 0; i < 4; i++)
@@ -46,7 +51,7 @@ VkResult rt_vtrace_create(rt_vtrace *v, vk_ctx *c, VkPipelineLayout layout)
                                            .pGroups = g,
                                            .maxPipelineRayRecursionDepth = 1,
                                            .layout = layout};
-   vk_marker("rt_pipeline");
+   vk_marker(check ? "rt_pipeline_check" : "rt_pipeline");
    VkResult r = c->CreateRTPipelines(c->dev, VK_NULL_HANDLE, VK_NULL_HANDLE, 1, &ci, NULL, &v->pipe);
    for (int i = 0; i < 5; i++) vkDestroyShaderModule(c->dev, mods[i], NULL);
    vk_marker("internal");
