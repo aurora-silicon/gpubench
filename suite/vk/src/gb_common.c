@@ -1,31 +1,48 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _GNU_SOURCE
 #include "gb_common.h"
+#include "gb_params.h"
 
 #include <errno.h>
 #include <math.h>
-#include <pthread.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <pthread.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
-
 extern char **environ;
+#endif
 
 /* ---------------- time ---------------- */
 
 uint64_t
 gb_now_ns(void)
 {
+#ifdef _WIN32
+   static LARGE_INTEGER freq;
+   if (!freq.QuadPart)
+      QueryPerformanceFrequency(&freq);
+   LARGE_INTEGER c;
+   QueryPerformanceCounter(&c);
+   uint64_t q = (uint64_t)c.QuadPart;
+   uint64_t f = (uint64_t)freq.QuadPart;
+   return (q / f) * 1000000000ull + ((q % f) * 1000000000ull) / f;
+#else
    struct timespec ts;
    clock_gettime(CLOCK_MONOTONIC, &ts);
    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+#endif
 }
 
 void
@@ -37,9 +54,14 @@ gb_sleep_until_ns(uint64_t t)
          return;
       uint64_t d = t - now;
       if (d > 2000000) {
+#ifdef _WIN32
+         DWORD ms = (DWORD)((d - 1000000) / 1000000ull);
+         Sleep(ms ? ms : 1);
+#else
          struct timespec ts = {.tv_sec = (d - 1000000) / 1000000000ull,
                                .tv_nsec = (d - 1000000) % 1000000000ull};
          nanosleep(&ts, NULL);
+#endif
       }
    }
 }
@@ -156,6 +178,7 @@ gb_parse_opts(struct gb_opts *o, int argc, char **argv)
       else if (!strcmp(a, "--runs")) o->runs = atoi(NEXT());
       else if (!strcmp(a, "--run-ms")) o->run_ms = atoi(NEXT());
       else if (!strcmp(a, "--timed-runs")) o->timed_runs = atoi(NEXT());
+      else if (!strcmp(a, "--verify")) o->verify = true;
       else if (!strcmp(a, "--timestamps")) {
          const char *v = NEXT();
          o->timestamps = !strcmp(v, "on") || !strcmp(v, "1");
@@ -164,7 +187,7 @@ gb_parse_opts(struct gb_opts *o, int argc, char **argv)
       else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
          printf("usage: %s --info | --list | --test NAME [--depths 1,2,4] [--mode queue|queues|procs]\n"
                 "       [--param k=v]... [--warmup-ms N] [--runs N] [--run-ms N] [--timed-runs N]\n"
-                "       [--timestamps on|off] [--device N]\n", argv[0]);
+                "       [--timestamps on|off] [--device N] [--verify]\n", argv[0]);
          exit(0);
       } else
          gb_die("unknown argument %s", a);
@@ -450,8 +473,12 @@ gb_result_begin(struct gb_result *r, const struct gb_opts *o, enum gb_mode mode,
    gb_json_str(j, "lane", o->lane);
    gb_json_str(j, "test", o->test);
    gb_json_obj_begin(j, "params");
-   for (int i = 0; i < o->nparams; i++)
-      gb_json_str(j, o->params[i].key, o->params[i].val);
+   for (int i = 0; i < o->nparams; i++) {
+      const char *key = o->params[i].key;
+      const char *val = o->params[i].val;
+      if (gb_param(o, key, NULL) == val)
+         gb_json_str(j, key, val);
+   }
    for (const char *const *e = extra; e && *e; e++) {
       const char *eq = strchr(*e, '=');
       char k[64];
@@ -566,16 +593,28 @@ gb_result_simple(const struct gb_opts *o, enum gb_mode mode, int depth, const ch
 /* ---------------- output checks ---------------- */
 
 uint32_t
+gb_crc32_update(uint32_t crc, const void *data, size_t bytes)
+{
+   /* Byte-table form of the reflected CRC-32: the same values as the bitwise
+    * loop, fast enough for full readbacks of large outputs. */
+   uint32_t table[256];
+   for (uint32_t i = 0; i < 256; i++) {
+      uint32_t c = i;
+      for (int b = 0; b < 8; b++)
+         c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+      table[i] = c;
+   }
+   const unsigned char *p = data;
+   crc = ~crc;
+   for (size_t i = 0; i < bytes; i++)
+      crc = (crc >> 8) ^ table[(crc ^ p[i]) & 255u];
+   return ~crc;
+}
+
+uint32_t
 gb_crc32(const void *data, size_t bytes)
 {
-   const unsigned char *p = data;
-   uint32_t crc = 0xffffffffu;
-   for (size_t i = 0; i < bytes; i++) {
-      crc ^= p[i];
-      for (int b = 0; b < 8; b++)
-         crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-   }
-   return ~crc;
+   return gb_crc32_update(0, data, bytes);
 }
 
 void
@@ -599,6 +638,49 @@ gb_check_words(struct gb_check *chk, const uint32_t *got, const uint32_t *want, 
    }
 }
 
+float
+gb_alu_reference(uint32_t index)
+{
+   float x[8];
+   for (int i = 0; i < 8; i++)
+      x[i] = (float)index * 1e-6f + i;
+   for (unsigned step = 0; step < GB_ALU_ITERS * 4; step++)
+      for (int i = 0; i < 8; i++)
+         x[i] = fmaf(x[i], GB_ALU_A, GB_ALU_B);
+   return ((x[0] + x[1]) + (x[2] + x[3])) + ((x[4] + x[5]) + (x[6] + x[7]));
+}
+
+void
+gb_check_join(struct gb_check *acc, const struct gb_check *chk)
+{
+   if (!chk->done)
+      return;
+   if (!acc->done) {
+      *acc = *chk;
+      return;
+   }
+   const uint32_t crc[2] = {acc->crc, chk->crc}, expected[2] = {acc->expected, chk->expected};
+   acc->crc = gb_crc32(crc, sizeof(crc));
+   acc->expected = gb_crc32(expected, sizeof(expected));
+   acc->valid = acc->valid && chk->valid;
+}
+
+void
+gb_check_then(struct gb_check *acc, const struct gb_check *chk)
+{
+   if (chk->done && (!acc->done || acc->valid))
+      *acc = *chk;
+}
+
+void
+gb_result_check_exempt(struct gb_result *r, const char *reason)
+{
+   gb_json_obj_begin(&r->j, "check");
+   gb_json_bool(&r->j, "exempt", true);
+   gb_json_str(&r->j, "reason", reason);
+   gb_json_obj_end(&r->j);
+}
+
 void
 gb_result_check(struct gb_result *r, const struct gb_check *chk)
 {
@@ -614,6 +696,58 @@ gb_result_check(struct gb_result *r, const struct gb_check *chk)
 
 /* ---------------- barrier ---------------- */
 
+#ifdef _WIN32
+struct gb_barrier {
+   CRITICAL_SECTION cs;
+   CONDITION_VARIABLE cv;
+   int n, waiting;
+   unsigned gen;
+};
+
+struct gb_barrier *
+gb_barrier_new(int n)
+{
+   struct gb_barrier *b = calloc(1, sizeof(*b));
+   InitializeCriticalSection(&b->cs);
+   InitializeConditionVariable(&b->cv);
+   b->n = n;
+   return b;
+}
+
+void
+gb_barrier_wait(struct gb_barrier *b)
+{
+   EnterCriticalSection(&b->cs);
+   unsigned gen = b->gen;
+   if (++b->waiting == b->n) {
+      b->waiting = 0;
+      b->gen++;
+      WakeAllConditionVariable(&b->cv);
+   } else {
+      while (gen == b->gen)
+         SleepConditionVariableCS(&b->cv, &b->cs, INFINITE);
+   }
+   LeaveCriticalSection(&b->cs);
+}
+
+void
+gb_barrier_free(struct gb_barrier *b)
+{
+   DeleteCriticalSection(&b->cs);
+   free(b);
+}
+
+int gb_write_all(int fd, const void *p, size_t n) { (void)fd; (void)p; (void)n; return -1; }
+int gb_read_all(int fd, void *p, size_t n) { (void)fd; (void)p; (void)n; return -1; }
+int gb_wire_put_samples(int fd, const struct gb_samples *s) { (void)fd; (void)s; return -1; }
+int gb_wire_get_samples(int fd, struct gb_samples *s) { (void)fd; (void)s; return -1; }
+int gb_spawn_children(const struct gb_opts *o, int n, struct gb_child *out) { (void)o; (void)n; (void)out; return -1; }
+int gb_child_wait_ready(struct gb_child *c) { (void)c; return -1; }
+int gb_child_send_u64(struct gb_child *c, uint64_t v) { (void)c; (void)v; return -1; }
+int gb_child_reap(struct gb_child *c) { (void)c; return -1; }
+void gb_child_ready(void) {}
+uint64_t gb_child_recv_u64(void) { return 0; }
+#else
 struct gb_barrier {
    pthread_mutex_t m;
    pthread_cond_t c;
@@ -734,43 +868,86 @@ self_exe(const struct gb_opts *o)
    return o->argv0;
 }
 
+static int
+child_pipe(int fds[2])
+{
+   if (pipe(fds) < 0)
+      return -1;
+
+   for (int i = 0; i < 2; ++i) {
+      if (fds[i] <= STDERR_FILENO) {
+         int fd = fcntl(fds[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+         if (fd < 0)
+            goto fail;
+         close(fds[i]);
+         fds[i] = fd;
+      } else if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0) {
+         goto fail;
+      }
+   }
+   return 0;
+
+fail:
+   close(fds[0]);
+   close(fds[1]);
+   return -1;
+}
+
 int
 gb_spawn_children(const struct gb_opts *o, int n, struct gb_child *out)
 {
    const char *exe = self_exe(o);
    char **argv = calloc(o->argc + 2, sizeof(char *));
+   if (!argv)
+      return -1;
    argv[0] = (char *)exe;
    for (int i = 1; i < o->argc; i++)
       argv[i] = o->argv[i];
    argv[o->argc] = "--child";
    argv[o->argc + 1] = NULL;
 
+   int result = -1;
    for (int i = 0; i < n; i++) {
       int to[2], from[2];
-      if (pipe(to) || pipe(from))
-         return -1;
+      /* Later workers must not retain earlier workers' control pipes.
+       * After a setup failure, closing the parent's writers must give
+       * every already-started worker EOF so it can exit. */
+      if (child_pipe(to))
+         goto done;
+      if (child_pipe(from)) {
+         close(to[0]);
+         close(to[1]);
+         goto done;
+      }
       posix_spawn_file_actions_t fa;
-      posix_spawn_file_actions_init(&fa);
-      posix_spawn_file_actions_adddup2(&fa, to[0], 0);
-      posix_spawn_file_actions_adddup2(&fa, from[1], 1);
-      posix_spawn_file_actions_addclose(&fa, to[1]);
-      posix_spawn_file_actions_addclose(&fa, from[0]);
       pid_t pid;
-      int rc = posix_spawn(&pid, exe, &fa, NULL, argv, environ);
-      posix_spawn_file_actions_destroy(&fa);
+      int rc = posix_spawn_file_actions_init(&fa);
+      if (!rc) {
+         rc = posix_spawn_file_actions_adddup2(&fa, to[0], STDIN_FILENO);
+         if (!rc)
+            rc = posix_spawn_file_actions_adddup2(&fa, from[1], STDOUT_FILENO);
+         if (!rc)
+            rc = posix_spawn(&pid, exe, &fa, NULL, argv, environ);
+         posix_spawn_file_actions_destroy(&fa);
+      }
       close(to[0]);
       close(from[1]);
-      if (rc)
-         return -1;
+      if (rc) {
+         close(to[1]);
+         close(from[0]);
+         goto done;
+      }
       out[i].pid = pid;
       out[i].to_child = to[1];
       out[i].from_child = from[0];
       /* Stagger: the next child starts only after this one is set up. */
       if (gb_child_wait_ready(&out[i]))
-         return -1;
+         goto done;
    }
+   result = 0;
+done:
    free(argv);
-   return 0;
+   return result;
 }
 
 int
@@ -813,8 +990,84 @@ gb_child_recv_u64(void)
       return 0;
    return v;
 }
+#endif
 
 /* ---------------- passes ---------------- */
+
+bool
+gb_run_step(const struct gb_opts *o, bool timestamps, bool split_windows, int index, struct gb_run_step *s)
+{
+   for (int pass = 0; pass < (timestamps ? 2 : 1); pass++) {
+      int runs = pass ? o->timed_runs : o->runs;
+      uint64_t warm = (uint64_t)o->warmup_ms * 1000000;
+      if (pass && warm > 100000000) warm = 100000000;
+      int steps = split_windows ? runs + (warm != 0) : 1;
+      if (index >= steps) {
+         index -= steps;
+         continue;
+      }
+      *s = (struct gb_run_step){.warm_ns = warm, .win_ns = (uint64_t)o->run_ms * 1000000,
+                                .nwin = runs, .window = -1, .timed = pass != 0};
+      if (split_windows) {
+         s->warm_only = warm && index == 0;
+         s->window = index - (warm != 0);
+         s->nwin = s->warm_only ? 0 : 1;
+         if (!s->warm_only) s->warm_ns = 0;
+      }
+      return true;
+   }
+   return false;
+}
+
+void
+gb_merge_check(struct gb_check *out, const struct gb_check *part)
+{
+   if (part->done && (!out->done || out->valid))
+      *out = *part;
+}
+
+void
+gb_collect_step(struct gb_pass *out, struct gb_pass *part, const struct gb_run_step *s)
+{
+   if (s->warm_only) {
+      out->failed |= part->failed;
+   } else {
+      if (s->window >= 0) {
+         uint64_t count = part->win_count[0];
+         part->win_count[0] = 0;
+         part->win_count[s->window] = count;
+         part->nwin = s->window + 1;
+      }
+      if (!out->nwin && !out->failed) {
+         *out = *part;
+         return; /* transfer the first window's samples */
+      }
+      gb_pass_merge(out, part);
+      if (out->nwin < part->nwin) out->nwin = part->nwin;
+   }
+   gb_pass_free(part);
+}
+
+int
+gb_measure_children(const struct gb_opts *o, struct gb_child *ch, int n, bool timed, bool split_windows,
+                    struct gb_pass *u, struct gb_pass *ti)
+{
+   struct gb_run_step step;
+   for (int ix = 0; gb_run_step(o, timed, split_windows, ix, &step); ix++) {
+      if (split_windows)
+         for (int i = 0; i < n; i++)
+            if (gb_child_wait_ready(&ch[i])) return -1;
+      uint64_t start = gb_now_ns() + GB_SYNC_START_NS;
+      for (int i = 0; i < n; i++)
+         if (gb_child_send_u64(&ch[i], start)) return -1;
+      for (int i = 0; i < n; i++) {
+         struct gb_pass p;
+         if (gb_pass_get(ch[i].from_child, &p)) return -1;
+         gb_collect_step(step.timed ? ti : u, &p, &step);
+      }
+   }
+   return 0;
+}
 
 void
 gb_pass_free(struct gb_pass *p)
@@ -843,6 +1096,7 @@ gb_pass_merge(struct gb_pass *d, const struct gb_pass *s)
    gb_samples_append(&d->gap, &s->gap);
    d->submits += s->submits;
    d->failed |= s->failed;
+   gb_merge_check(&d->check, &s->check);
 }
 
 void
@@ -856,8 +1110,9 @@ gb_pass_rate(const struct gb_pass *p, struct gb_samples *us)
 int
 gb_pass_put(int fd, const struct gb_pass *p)
 {
-   int32_t hdr[4] = {p->nwin, p->timed, p->failed, 0};
-   if (gb_write_all(fd, hdr, sizeof(hdr)) || gb_write_all(fd, &p->win_s, sizeof(double)) ||
+   uint32_t hdr[] = {p->nwin, p->timed, p->failed, p->check.done, p->check.valid, p->check.crc, p->check.expected};
+   if (gb_write_all(fd, hdr, sizeof(hdr)) ||
+       gb_write_all(fd, &p->win_s, sizeof(double)) ||
        gb_write_all(fd, p->win_count, sizeof(p->win_count)) || gb_write_all(fd, &p->submits, sizeof(uint64_t)))
       return -1;
    if (gb_wire_put_samples(fd, &p->latency) || gb_wire_put_samples(fd, &p->submit_cpu) ||
@@ -871,13 +1126,15 @@ int
 gb_pass_get(int fd, struct gb_pass *p)
 {
    memset(p, 0, sizeof(*p));
-   int32_t hdr[4];
-   if (gb_read_all(fd, hdr, sizeof(hdr)) || gb_read_all(fd, &p->win_s, sizeof(double)) ||
+   uint32_t hdr[7];
+   if (gb_read_all(fd, hdr, sizeof(hdr)) ||
+       gb_read_all(fd, &p->win_s, sizeof(double)) ||
        gb_read_all(fd, p->win_count, sizeof(p->win_count)) || gb_read_all(fd, &p->submits, sizeof(uint64_t)))
       return -1;
    p->nwin = hdr[0];
    p->timed = hdr[1];
    p->failed = hdr[2];
+   p->check = (struct gb_check){.done = hdr[3], .valid = hdr[4], .crc = hdr[5], .expected = hdr[6]};
    if (gb_wire_get_samples(fd, &p->latency) || gb_wire_get_samples(fd, &p->submit_cpu) ||
        gb_wire_get_samples(fd, &p->record_cpu) || gb_wire_get_samples(fd, &p->gpu) ||
        gb_wire_get_samples(fd, &p->gap))

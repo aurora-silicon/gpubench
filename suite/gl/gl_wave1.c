@@ -11,6 +11,7 @@
 #include "gb_wave1_ref.h"
 
 #include <epoxy/gl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,6 +222,11 @@ gl_cmp_rec(void *u, uint64_t k)
          glBindFramebuffer(GL_READ_FRAMEBUFFER, s->fbo_w);
          glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo_res);
          glBlitFramebuffer(0, 0, (GLint)s->w, (GLint)s->h, 0, 0, (GLint)s->w, (GLint)s->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+         /* The Vulkan and Metal executors discard the samples after the
+          * resolve (DONT_CARE / MultisampleResolve). Without this, GL has to
+          * store all four samples for a later pass that never reads them. */
+         static const GLenum ms_att = GL_COLOR_ATTACHMENT0;
+         glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 1, &ms_att);
       }
    }
    glBindFramebuffer(GL_FRAMEBUFFER, s->fbo_r);
@@ -673,7 +679,7 @@ run_gl_image(const struct gl_ctx_info *ci, const struct gb_opts *o)
 /* ---------------- 5. compile.pso (GLSL compile + link) ---------------- */
 
 static int
-run_gl_compile(const struct gl_ctx_info *ci, const struct gb_opts *o)
+run_gl_compile(const struct gl_ctx_info *ci, const struct gb_opts *o, bool do_verify)
 {
    static const char *const known[] = {"kind", "count", "salt", NULL};
    if (!gb_check_params(o, known)) gb_die("unknown parameter");
@@ -724,6 +730,7 @@ run_gl_compile(const struct gl_ctx_info *ci, const struct gb_opts *o)
    gb_result_metric1(&r, "cold_total_ms", "ms", true, cold_total);
    gb_result_end_metrics(&r);
    gb_json_obj_begin(&r.j, "counts"); gb_json_int(&r.j, "pipelines", count); gb_json_obj_end(&r.j);
+   if (do_verify) gb_result_check_exempt(&r, "times shader compilation; no GPU output");
    gb_result_finish(&r, "ok", "cold_per_pso_ms", NULL);
    gb_samples_free(&cold_s);
    return 0;
@@ -745,8 +752,31 @@ gl_sync_rec(void *u, uint64_t k)
    glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+/* --verify: the 64x64 target after the drained stream, against the
+ * fragment shader's pattern with u_k = 0 (16-pixel blocks, rows from the bottom). */
+static struct gb_check
+gl_sync_check(void)
+{
+   uint8_t got[64 * 64 * 4], want[64 * 64 * 4];
+   glPixelStorei(GL_PACK_ALIGNMENT, 1);
+   glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, got);
+   bool valid = glGetError() == GL_NO_ERROR;
+   for (int y = 0; y < 64; y++)
+      for (int x = 0; x < 64; x++) {
+         float px = (x / 16) / 64.0f, py = (y / 16) / 64.0f;
+         float v[4] = {px - floorf(px), py + 0.25f - floorf(py + 0.25f), px + py + 0.5f - floorf(px + py + 0.5f), 1.0f};
+         for (int c = 0; c < 4; c++) {
+            size_t i = (size_t)4 * (y * 64 + x) + c;
+            want[i] = (uint8_t)lroundf(v[c] * 255.0f);
+            if (abs((int)got[i] - want[i]) > 1) valid = false;
+         }
+      }
+   return (struct gb_check){.done = true, .valid = valid, .crc = gb_crc32(got, sizeof(got)),
+                            .expected = gb_crc32(want, sizeof(want))};
+}
+
 static int
-run_gl_sync(const struct gl_ctx_info *ci, const struct gb_opts *o)
+run_gl_sync(const struct gl_ctx_info *ci, const struct gb_opts *o, bool do_verify)
 {
    static const char *const known[] = {"kind", NULL};
    if (!gb_check_params(o, known)) gb_die("unknown parameter");
@@ -762,10 +792,17 @@ run_gl_sync(const struct gl_ctx_info *ci, const struct gb_opts *o)
    glGenTextures(1, &s.tex); glBindTexture(GL_TEXTURE_2D, s.tex);
    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 64, 64);
    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.tex, 0);
+   if (do_verify) {
+      /* Poison: the draw must overwrite the whole target. */
+      glClearColor(1.0f, 0.0f, 1.0f, 0.0f);
+      glClear(GL_COLOR_BUFFER_BIT);
+   }
    glFinish();
 
    struct gb_pass u = {0};
    gl_run_stream(1, o->warmup_ms, o->runs, o->run_ms, gl_sync_rec, &s, use_finish, &u);
+   struct gb_check chk = {0};
+   if (do_verify && !u.failed) chk = gl_sync_check();
    struct gb_result r;
    gb_result_begin(&r, o, GB_MODE_QUEUE, 1, NULL);
    gb_json_obj_begin(&r.j, "executor"); ci->emit_identity(&r.j, ci->ctx); gb_json_obj_end(&r.j);
@@ -773,7 +810,10 @@ run_gl_sync(const struct gl_ctx_info *ci, const struct gb_opts *o)
    if (u.failed || !u.submits) gb_result_finish(&r, "fail", NULL, "GL error or no completions");
    else {
       gb_result_stream_metrics(&r, &u, NULL);
-      gb_result_finish(&r, "ok", "us_per_submit", NULL);
+      gb_result_end_metrics(&r);
+      if (chk.done) gb_result_check(&r, &chk);
+      if (chk.done && !chk.valid) gb_result_finish(&r, "fail", NULL, "output does not match the reference");
+      else gb_result_finish(&r, "ok", "us_per_submit", NULL);
    }
    gb_pass_free(&u);
    glDeleteProgram(s.prog); glDeleteTextures(1, &s.tex);
@@ -792,12 +832,11 @@ gb_gl_is_wave1(const char *test)
 int
 gb_gl_run_wave1(const struct gl_ctx_info *ci, const struct gb_opts *o, bool do_verify)
 {
-   (void)do_verify;
    if (!strcmp(o->test, "compress.bw")) return run_gl_compress(ci, o);
    if (!strcmp(o->test, "render.draws")) return run_gl_draws(ci, o);
    if (!strcmp(o->test, "compute.uber")) return run_gl_uber(ci, o);
    if (!strcmp(o->test, "compute.image")) return run_gl_image(ci, o);
-   if (!strcmp(o->test, "compile.pso")) return run_gl_compile(ci, o);
-   if (!strcmp(o->test, "sync.finish")) return run_gl_sync(ci, o);
+   if (!strcmp(o->test, "compile.pso")) return run_gl_compile(ci, o, do_verify);
+   if (!strcmp(o->test, "sync.finish")) return run_gl_sync(ci, o, do_verify);
    return 1;
 }

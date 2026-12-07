@@ -32,22 +32,30 @@ void rt_result_print(rt_json *j)
    rt_json_free(j);
 }
 
-void rt_result_skip(int test, const rt_params *p, const char *mode, uint32_t depth, const char *reason)
+void rt_result_skip(int test, const rt_params *p, const rt_run *r, uint32_t depth, const char *reason)
 {
    rt_json j;
-   rt_result_begin(&j, test, p, mode, depth);
+   rt_result_begin(&j, test, p, r->mode, depth);
+   rt_result_windows(&j, r);
    rt_json_str(&j, "status", "skip");
    rt_json_str(&j, "reason", reason);
    rt_result_print(&j);
 }
 
-void rt_result_fail(int test, const rt_params *p, const char *mode, uint32_t depth, const char *error)
+void rt_result_fail(int test, const rt_params *p, const rt_run *r, uint32_t depth, const char *error)
 {
    rt_json j;
-   rt_result_begin(&j, test, p, mode, depth);
+   rt_result_begin(&j, test, p, r->mode, depth);
+   rt_result_windows(&j, r);
    rt_json_str(&j, "status", "fail");
    rt_json_str(&j, "error", error);
    rt_result_print(&j);
+}
+
+void rt_result_fail_depths(int test, const rt_params *p, const rt_run *r, const char *error)
+{
+   for (uint32_t d = 0; d < r->ndepths; d++)
+      rt_result_fail(test, p, r, r->depths[d], error);
 }
 
 void rt_print_list(void)

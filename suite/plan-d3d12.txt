@@ -1,0 +1,4 @@
+# gpubench Direct3D 12 additions to suite/plan-d3d.txt (gpubench-d3d12 only).
+#
+# chunk      lane   test             arguments
+d3d-deferred suite  render.deferred  --verify --param mode=split --param res=1080p --param msaa=1 --depths 1,2

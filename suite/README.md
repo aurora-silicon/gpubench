@@ -31,9 +31,27 @@ path: that is what the suite measures.
 | `query` | compute.light with start/end timestamps (`kind=timestamp`) or render.light with an occlusion query (`kind=occlusion`), plus result readback | query/timestamp overhead and readback |
 | `queue.churn` | Vulkan-only: create a `VkDevice` with `queues` (1..8, default 4) queues, submit one `kind=compute` or `kind=render` pass per queue, wait, check output (compute), destroy; `--depths` sets concurrent worker threads (`workers`, default 1,4; reported `depth = workers * queues`) | context and queue allocation/teardown overhead (`us_per_cycle`, `create_us`, `submit_us`, `destroy_us`) |
 | `queue.rebind` | Vulkan-only: `--depths` sets concurrent processes (`procs`, default 1,6; reported `depth = procs * queues * inflight`), each with `queues` (1..8, default 7) queues submitting `inflight` (1..4, default 2) mixed compute-dispatch + graphics-draw batches chained by binary semaphores, with per-iteration compute and render pixel checks | physical queue rebind coherency and shared compute/render work-state lifetimes (`us_per_iter`, `us_per_submit`, `iter_us`) |
+| `render.storage_meta_discard` | Vulkan-only: `passes` (1..128, default 16) repeated `UNDEFINED -> GENERAL` layout transitions + full-screen `imageStore` dispatches onto a compressed `VK_IMAGE_CREATE_ALIAS_BIT` storage+color image at `res` (`native\|half\|1080p\|720p`, default `half`) | discard-transition metadata fast-clear cost on compressed storage images (`us_per_pass`); the newest submission's image is checked against a CPU reference within one unorm step |
+| `render.aliased_heap_pipeline` | Vulkan-only: `passes` (2..128, default 16) alternating `LOAD_OP_LOAD` render passes onto two disjoint `VK_IMAGE_CREATE_ALIAS_BIT` color attachments sub-allocated from one image-only `VkDeviceMemory` heap with `GENERAL <-> COLOR_ATTACHMENT_OPTIMAL` layout transitions and `ALL_COMMANDS` barriers at `res` (default `1080p`) | alias-heap `HK_SYNC_GFX_MEM` / TA-pipelining serialization and non-overlapping `ALIAS_BIT` pass-merge splits (`us_per_pass`); both targets are checked against a CPU blend reference within two unorm steps |
+| `render.gbuf_pre_gfx` | Vulkan-only, `--mode queue`: one `vkQueueSubmit2` per batch of `cbs` (2..16, default 6) primary command buffers sharing four color targets and `D32_SFLOAT` depth at `res` (default `1080p`). Consecutive passes load prior attachments and alternate depth writes. `kind=skinning` adds a buffer-only compute dispatch and dependency before each draw, while `kind=direct` draws immediately. After timing, the final `R32_SFLOAT` target is checked against a CPU reference. | cross-CB render packing and pre-graphics compute hoisting (`us_per_cb`) |
+| `compute.tile_reduce` | one dispatch of `tile` x `tile` workgroups (`tile` 8, 16 or 32, default 16) over an R32_UINT image at `res` (`native` 3024x1964, `half`, `1080p`, `720p`; default `native`). Each workgroup reads its texels with `texelFetch` behind an `all()` bounds test, reduces them to (min, max, sum) through an interleaved min/max array and a sum array in shared memory in log2(`tile`^2) barrier-separated stages, lower lane first, and lane 0 stores the tile's result to an RGBA32UI image. Each queue slot has a private output, poisoned before each measurement window and compared with a CPU reference after the window drains. `tile=16` is the per-frame reduction of GTA V Enhanced; its SPIR-V is version 1.3 (from SPIR-V 1.6 on, a compute shader's subgroup size may vary by default). | ordered shared-memory tile reductions and compilers that turn them into subgroup shuffles (`mpix_s`) |
+| `compute.small_dispatches` | `count` (1..4096, default 300) dispatches of `groups` (1..4096, default 21) 32-thread workgroups recorded back to back with no barrier, each writing its own slice of the queue slot's private storage buffer (push-constant base). `pre` (0, 32 or 128, default 128) uniform multiply-adds read only the uniform buffer, so a driver may compute them once per dispatch; each slot's buffer is poisoned before a measurement window and checked word for word against a CPU reference after the window drains. GTA V Enhanced's per-frame skinning compute is about 300 such dispatches of 1..147 workgroups. Metal uses a concurrent compute encoder. | fixed per-dispatch cost of small dispatches and of per-dispatch (preamble) work (`mdisp_s`) |
 | `render.ts_query_passes` | Vulkan-only: `passes` (1..128, default 16) consecutive render passes on one RGBA8 target (`res=256x256` or `native` 3024x1964), 4 draws each, with a `BOTTOM_OF_PIPE` timestamp after every pass and one `TOP_OF_PIPE` before the first (`mode=ts`), plus a `vkCmdCopyQueryPoolResults` of all of them (`mode=ts_copy`; `mode=none` drops the queries). `shape=dxvk` adds a 1-workgroup dispatch followed by two back-to-back `ALL_COMMANDS` timestamps every 4 passes, the DXVK pattern. The check requires every copied timestamp non-zero and in recording order | cost of application timestamps between render passes: whether a timestamped pass still merges with the next one, and whether back-to-back stamps after a dispatch take extra command streams (`us_per_pass`) |
 | `render.dx11_draws` | Vulkan-only: `draws` (1..16384, default 1200) 4-triangle draws, each with a new dynamic uniform offset for the vertex constants (`bind=dynoff`), plus a vertex-buffer rebind (`dynoff_vb`), or a vertex push-constant update instead (`push`); the fragment shader reads a second dynamic uniform buffer whose offset moves every 64 draws (the material). `progs` (1..4) switches among pipelines every 32 draws. `target=color` renders colour + D32 at `res`; `target=shadow` is depth-only 2048x2048 and `target=shadow_atlas` depth-only 1024x4096 | per-draw state republish of a DX11-style draw stream and depth-only shadow draws (`ns_per_draw`, `kdraws_s`) |
 | `render.tiny_passes` | Vulkan-only: a bloom chain of `passes` (4..256, default 20) single-draw render passes walking down and up a 5-level `fmt` (`b10g11r11` or `rgba16f`) pyramid from `base` (`1134x736` or `2268x1473`), alternating `LOAD` and `CLEAR`, then one 3024x1964 composite pass | fixed cost of a render pass that holds one draw (`us_per_pass`) |
+
+Workload patterns found by game-driven driver fixes run from their own plan, `suite/plan-games.txt`
+(`compute.tile_reduce` and the ray-tracing lane's `rt.asupdate`), so the full-record gate keeps its
+reference rows: `tools/run-suite.sh --api vk --bin build/bin --out RECORD --plans suite/plan-games.txt`
+(`--api mtl` on macOS).
+
+The Direct3D and OpenGL default plans pair with Metal cases from `suite/plan-90pct.txt`,
+`suite/plan-90pct-w2.txt` and `suite/plan-metal-refs.txt`, which adds the cases the other two do
+not record. Capture the three in one run, so every case is recorded once:
+`tools/run-macos.sh --plans "suite/plan-90pct.txt suite/plan-90pct-w2.txt suite/plan-metal-refs.txt"`.
+The header of `suite/plan-metal-refs.txt` lists the Direct3D and OpenGL cases that have no Metal
+workload, and the pairs that time different work (`compile.pso`, and Direct3D 12
+`transfer.ops kind=mipchain`). `tools/compare.py` shows those pairs without a ratio.
 
 The optional [GL/GLES executor](gl/README.md) covers the render and compute subset with the same sizes, warm-up, windows, and statistics. It also adds matched Vulkan `render.heavy kind=opaque` and `kind=texture` cases. See its documentation for supported modes and API comparison limits.
 
@@ -64,11 +82,44 @@ Submissions are independent: no barriers or semaphores between them (Vulkan),
 and every resource is created with untracked hazard tracking (Metal), so
 neither driver adds dependencies the other does not.
 
+Vulkan `render.postfx` shares its render targets across submissions. It orders
+attachment writes before reusing those targets on the same queue. It skips
+`mode=queues` with more than one queue.
+
 Each submission is recorded fresh on both sides (Vulkan: reset the slot's
 command pool, record, submit; Metal: new command buffer with unretained
 references, encode, commit), because Metal has no reusable command buffers.
 
 ## Timing method (both executors)
+
+Recorded standard Vulkan, GL and Metal runs request `--verify` by default.
+`GB_VERIFY=0` runs diagnostic captures without the opt-in checks.
+A timing with no passing recorded output check remains unverified.
+
+With `--verify`, the classic Vulkan tests poison their output before each
+pass and check it against a CPU reference after the pass drains, in every
+mode. `mode=queues` gives each queue its own output; `mode=procs` children
+send their checks to the parent, which combines them. ALU checks sample
+lanes, the geometry check samples a covered pixel, and render.tvb allows
+either colour within 1/8 pixel of a sliver edge; the other tests read their
+full output. query, mem.buffer and mem.image check the drawn target, the
+occlusion count, and an untimed allocate-use cycle. A mismatch fails the row
+with `check.valid=false`. `submit.empty` has no output; its rows carry
+`"check": {"exempt": true, "reason": "submissions have no output"}`.
+The flag initializes copy and bandwidth inputs and orders reuse of shared
+destinations, so use fresh matched baselines for comparisons. Runs with
+existing per-test oracles continue to report those checks.
+
+The GL classic suite poisons and checks the drained output of each pass in
+the same way (`sync.finish` too); `compile.pso` rows are exempt.
+
+The Metal flag checks the same classic cases against the same references
+and CRCs, plus `render.tvb` and `diag.fill`. It overwrites each checked
+output before every depth's stream and reads it after the stream drains.
+Geometry and TVB rows check one covered pixel; Metal's bottom row is
+Vulkan's top row. Light compute and render outputs use hazard-tracked
+resources with this flag, so successive submits write in order.
+`submit.empty` has no output and records `"check": {"exempt": true}`.
 
 - **Warm-up:** `--warmup-ms` (default 300) of the same stream, discarded.
 - **Runs:** `--runs` (default 5) consecutive windows of `--run-ms` (default

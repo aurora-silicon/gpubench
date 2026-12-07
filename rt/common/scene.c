@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "scene.h"
 #include "mathx.h"
+#include "rtcheck.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -399,6 +400,7 @@ void rt_scene_frame_ubo(const rt_scene *s, const rt_params *p, uint32_t frame, i
    u->ip[0] = p->width; u->ip[1] = p->height; u->ip[2] = frame;
    u->ip[3] = (p->shadows ? RT_UBO_SHADOWS : 0) | (p->alpha ? RT_UBO_ALPHA : 0) | (count_rays ? RT_UBO_COUNT : 0);
    u->ip2[0] = p->rpp; u->ip2[1] = p->bounces; u->ip2[2] = s->ninst;
+   u->ip2[3] = count_rays ? rt_check_ubo_word(p->width, p->height) : 0;   /* census: check sample grid */
 }
 
 void rt_gen_mesh(int kind, uint32_t tris, rt_vertex **v, uint32_t *nv, uint32_t **idx, uint32_t *ni)

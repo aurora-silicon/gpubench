@@ -10,6 +10,10 @@ Results are joined on (lane, test, params, mode, depth). The ratio is always
 "A relative to B, >1 means A is worse": A/B for lower-is-better metrics and
 B/A for higher-is-better ones. With A = Linux and B = macOS, 1.30 means Linux
 takes 30% longer (or delivers 1/1.30 of the throughput).
+
+Some Direct3D and OpenGL cases share a key with a Metal case but time different
+work (NOT_COMPARABLE). Between those APIs, they get no ratio and stay out of the
+biggest gaps; their medians are still listed.
 """
 import argparse
 import json
@@ -20,6 +24,21 @@ from pathlib import Path
 
 DETAIL_METRICS = ["us_per_submit", "latency_us", "submit_cpu_us", "gpu_us", "gpu_gap_us",
                   "us_per_submit_timed"]
+
+# Cases with the same key on Metal and another API that time different work:
+# (other APIs, test, parameters that select the case, why). suite/plan-metal-refs.txt
+# lists the same cases. The API is the one the record's executor reports.
+NOT_COMPARABLE = [
+    (("d3d11", "d3d12"), "compile.pso", {},
+     "Direct3D times each compile with a Dispatch or Draw, a flush and a GPU wait; "
+     "Metal only specialises and compiles into an archive"),
+    (("gl", "gles"), "compile.pso", {},
+     "OpenGL times GLSL parse and link with no GPU work; "
+     "Metal only specialises and compiles into an archive"),
+    (("d3d12",), "transfer.ops", {"kind": "mipchain"},
+     "Direct3D 12 writes each mip level with its own render pass and barriers; "
+     "Metal uses generateMipmaps"),
+]
 
 
 def hint(test, metric, depth, mode):
@@ -83,6 +102,30 @@ def load(rec):
 def key(r):
     params = tuple(sorted((r.get("params") or {}).items()))
     return (r.get("lane", "suite"), r["test"], params, r.get("mode", "queue"), int(r.get("depth", 1)))
+
+
+def record_api(rec, meta):
+    """The API of the record's executor: meta.json's driver, or the info.json of tools/run-d3d.sh."""
+    driver = meta.get("driver")
+    info = Path(rec) / "info.json"
+    if not isinstance(driver, dict) and info.exists():
+        try:
+            driver = json.loads(info.read_text())
+        except json.JSONDecodeError:
+            driver = None
+    return driver.get("api") if isinstance(driver, dict) else None
+
+
+def not_comparable(apis, k):
+    """Why the two records' results under key k time different work, or None."""
+    if "metal" not in apis:
+        return None
+    other = set(apis) - {"metal"}
+    params = dict(k[2])
+    for names, test, want, why in NOT_COMPARABLE:
+        if k[1] == test and other & set(names) and all(params.get(p) == v for p, v in want.items()):
+            return why
+    return None
 
 
 def pstr(params):
@@ -155,6 +198,8 @@ def main():
     keys = [k for k in ra if k in rb]
     only_a = [k for k in ra if k not in rb]
     only_b = [k for k in rb if k not in ra]
+    apis = {record_api(args.a, ma), record_api(args.b, mb)}
+    excluded = {k: why for k in keys if (why := not_comparable(apis, k))}
 
     # ---- per-test summary: one row per (lane, test, params, mode), one column per depth
     groups = OrderedDict()
@@ -171,6 +216,9 @@ def main():
         metric = None
         for k in ks:
             A, B = ra[k], rb[k]
+            if k in excluded:
+                cells[k[4]] = "n/c"
+                continue
             if A.get("status") != "ok" or B.get("status") != "ok":
                 cells[k[4]] = f"{A.get('status')}/{B.get('status')}"
                 continue
@@ -189,6 +237,13 @@ def main():
         w(f"| {name} | {pstr(params)} | {mode} | {metric or '-'} | "
           + " | ".join(cells.get(d, "") for d in depths) + " |")
     w("")
+    if excluded:
+        w("## Not comparable (n/c)\n")
+        w("These results share a key but time different work, so they have no ratio and are "
+          "not in the gaps.\n")
+        for k, why in excluded.items():
+            w(f"- {k[1]} {pstr(k[2])} {k[3]} d{k[4]}: {why}")
+        w("")
 
     # ---- biggest gaps
     gaps.sort(key=lambda x: -abs(math.log(x[0])))
@@ -231,7 +286,8 @@ def main():
                 m = m_a or m_b
                 va = m_a.get("median") if m_a else None
                 vb = m_b.get("median") if m_b else None
-                w(f"| {k[4]} | {n} | {m.get('unit', '')} | {fmt(va)} | {fmt(vb)} | {fratio(ratio(m, va, vb))} |")
+                r = "n/c" if k in excluded else fratio(ratio(m, va, vb))
+                w(f"| {k[4]} | {n} | {m.get('unit', '')} | {fmt(va)} | {fmt(vb)} | {r} |")
         w("")
     if only_a or only_b:
         w("## Not joined\n")

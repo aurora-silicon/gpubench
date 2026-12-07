@@ -17,6 +17,16 @@ The Neo skips are Vulkan-only ray-tracing pipeline modes. M5 Pro ray-tracing, me
 
 ## Build and run
 
+One command builds what is missing and records every API the machine can run, with output checks on:
+
+```sh
+tools/bench.sh --device my-device
+```
+
+On Linux that is Vulkan (with the ray-tracing plan), native GL, GL through Zink, and Direct3D 11/12 when their executors are built; `--apis vk,gl` picks a subset. On macOS it builds and runs the Metal executors. Each API writes one record under `records/<device>/`, and `records/last-bench.txt` lists them. Copy `records/` to a checkout of the `gpu-dashboard` branch and run `dashboard/publish.sh records/last-bench.txt` to put the runs on gpu.aurorasilicon.org. Arguments after `--` go to `run-linux.sh` or `run-macos.sh`, for example `-- --chunks core-a`.
+
+The steps it runs are below.
+
 ### macOS
 
 Requires an arm64 Mac and Xcode command-line tools.
@@ -44,7 +54,7 @@ Set `GB_COOLDOWN_CMD` to a script to run before each chunk, for example one that
 
 For a short functional run, set `GB_WARMUP_MS=20 GB_RUNS=1 GB_RUN_MS=40 GB_TIMED_RUNS=1`. Keep those results separate from measured runs.
 
-The optional [GL/GLES executor](suite/gl/README.md) runs matched render and compute workloads through headless EGL. Build with `-DGB_BUILD_GL=ON`; use `MESA_LOADER_DRIVER_OVERRIDE=asahi` or `zink` to select the Mesa GL driver.
+The optional [GL/GLES executor](suite/gl/README.md) runs matched render and compute workloads through headless EGL. Build with `-DGB_BUILD_GL=ON`; use `MESA_LOADER_DRIVER_OVERRIDE=asahi` or `zink` to select the Mesa GL driver. `tools/run-linux.sh --api gl` writes a GL record from the two GL plans, and `--api d3d11` or `--api d3d12` a Direct3D record from `suite/plan-d3d.txt` (see [suite/d3d11](suite/d3d11/README.md)).
 
 ## Layout
 
@@ -52,7 +62,8 @@ The optional [GL/GLES executor](suite/gl/README.md) runs matched render and comp
 - [rt/](rt/README.md): ray-tracing scenes and microbenchmarks.
 - [stress/](stress/README.md): driver stress tests with pass/fail verdicts (Linux, Vulkan).
 - [records/](records/README.md): per-device records and JSON schema.
-- `tools/`: portable builders, runners, and record comparison. `tools/performance-gate.py` is the strict full-record gate: a Linux record passes only when every comparable row beats the Neo macOS reference ([details](tools/performance-gate.md)).
+- [probe/tgmocc/](probe/tgmocc/README.md): threadgroup-memory occupancy probe, with the measured per-core capacity.
+- `tools/`: portable builders, runners, and record comparison. `tools/performance-gate.py` is the strict full-record gate: a Linux record passes only when every comparable row beats the pinned macOS reference of the same device, Neo by default ([details](tools/performance-gate.md)).
 
 ## License
 

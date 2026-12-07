@@ -3,13 +3,36 @@
 // (ray-tracing pipeline). The includer defines the resources (rtres.glsl), trace_closest() and
 // trace_shadow() before including this file. MSL twin: shade_pixel in rt.metal.
 
+// Output check (common/rtcheck.h): only the census frame's pipeline is created with CHECK = true; the
+// timed frames' pipeline compiles without the check code.
+layout(constant_id = 0) const bool CHECK = false;
+#define CHECK_RAYS 16u
+#define CHECK_REC (2u + 2u * CHECK_RAYS)
+#define CHECK_TAG 0x5c000000u
+
+// First word of px's check record, or ~0u when px is not a check sample.
+uint check_record(uvec2 px)
+{
+   uint g = fr.ip2.w;
+   uint sx = g & 255u, sy = (g >> 8) & 255u, gx = (g >> 16) & 255u, gy = g >> 24;
+   if (!CHECK || sx == 0u || sy == 0u || px.x % sx != sx / 2u || px.y % sy != sy / 2u) return ~0u;
+   uint ix = px.x / sx, iy = px.y / sy;
+   if (ix >= gx || iy >= gy) return ~0u;
+   return (iy * gx + ix) * CHECK_REC;
+}
+
 void shade_pixel(uvec2 px)
 {
    uint W = fr.ip.x, H = fr.ip.y;
    if (px.x >= W || px.y >= H) return;
+   uint rec = check_record(px);
    float depth = texelFetch(g_depth, ivec2(px), 0).r;
    if (depth == 0.0) {
       imageStore(o_rt, ivec2(px), vec4(0.0, 0.0, 0.0, 1.0));
+      if (rec != ~0u) {
+         check[rec] = CHECK_TAG;
+         check[rec + 1u] = 0u;
+      }
       return;
    }
    vec4 nr = texelFetch(g_normal, ivec2(px), 0);
@@ -46,10 +69,15 @@ void shade_pixel(uvec2 px)
          vec3 thr = vec3(1.0);
          for (uint b = 0u; b < bounces; b++) {
             n_refl++;
+            uint slot = rec != ~0u && s * bounces + b < CHECK_RAYS ? rec + 2u + 2u * (s * bounces + b) : ~0u;
             float t;
             uint inst, prim;
             vec2 bary;
             if (!trace_closest(o, d, tmax, t, inst, prim, bary)) {
+               if (slot != ~0u) {
+                  check[slot] = 0u;
+                  check[slot + 1u] = 0u;
+               }
                acc += thr * sky(d, sun);
                break;
             }
@@ -74,6 +102,10 @@ void shade_pixel(uvec2 px)
                n_shadow2++;
                sh = trace_shadow(ho, sun, tmax) ? 0.0 : 1.0;
             }
+            if (slot != ~0u) {
+               check[slot] = (inst + 1u) | ((flags & UBO_SHADOWS) != 0u ? (1u << 30) | (sh == 0.0 ? 1u << 31 : 0u) : 0u);
+               check[slot + 1u] = prim;
+            }
             vec3 direct = alb * (fr.params.z + fr.sun_dir.w * max(dot(hn, sun), 0.0) * sh);
             acc += thr * direct * (1.0 - hrefl);
             if (hrefl <= 0.0) break;
@@ -86,6 +118,10 @@ void shade_pixel(uvec2 px)
       acc /= float(rpp);
    }
    imageStore(o_rt, ivec2(px), vec4(acc, shadow));
+   if (rec != ~0u) {
+      check[rec] = CHECK_TAG | 1u | (shadow == 0.0 ? 2u : 0u) | (refl > 0.0 ? 4u : 0u);
+      check[rec + 1u] = min(n_shadow, 255u) | (min(n_refl, 255u) << 8) | (min(n_shadow2, 255u) << 16);
+   }
    if ((flags & UBO_COUNT) != 0u) {
       atomicAdd(counters[0], n_shadow);
       atomicAdd(counters[1], n_refl);
