@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Metal executor
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: metal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          tools/build-macos.sh bin/macos 2>&1 | tee build.log
+          if grep -q "rt/metal/build.sh failed" build.log; then exit 1; fi
+      - name: Run every case once with output checks
+        run: python3 tools/ci/metal-smoke.py bin/macos/gpubench-mtl

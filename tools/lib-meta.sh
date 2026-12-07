@@ -1,9 +1,24 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # lib-meta.sh: JSON helpers for the runners (bash 3.2 compatible, no python).
-jesc() { # escape stdin as the inside of a JSON string (newlines -> \n)
-  awk 'BEGIN{ORS=""} {gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); gsub(/\t/," "); gsub(/\r/,""); if (NR>1) print "\\n"; print}'
+jstr() {
+  # The final dot distinguishes a trailing newline from the end of input.
+  printf '%s.' "$1" | LC_ALL=C awk '
+    function escaped(text, i, c) {
+      for (i = 1; i <= length(text); i++) {
+        c = substr(text, i, 1)
+        if (c == "\\" || c == "\"") printf "\\%s", c
+        else printf "%s", (c in control ? control[c] : c)
+      }
+    }
+    BEGIN {
+      for (i = 1; i < 32; i++) control[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      printf "\""
+    }
+    NR > 1 { escaped(previous); printf "\\n" }
+    { previous = $0 }
+    END { escaped(substr(previous, 1, length(previous) - 1)); printf "\"" }
+  '
 }
-jstr() { printf '"%s"' "$(printf '%s' "$1" | jesc)"; }
 jstr_or_null() { if [ -n "$1" ]; then jstr "$1"; else printf null; fi; }
 # jobj k1 v1 k2 v2 ...: values are raw JSON
 jobj() {
@@ -17,7 +32,7 @@ jobj() {
 env_json() { # driver-relevant environment
   local first=1 k
   printf '{'
-  for k in $(env | grep -E '^(VK_DRIVER_FILES|VK_ICD_FILENAMES|MESA_[A-Z0-9_]*|HK_[A-Z0-9_]*|AGX_[A-Z0-9_]*|ASAHI_[A-Z0-9_]*|GB_[A-Z0-9_]*|MTL_[A-Z0-9_]*)=' | cut -d= -f1 | sort -u); do
+  for k in $(env | grep -E '^(VK_DRIVER_FILES|VK_ICD_FILENAMES|MESA_[A-Z0-9_]*|HK_[A-Z0-9_]*|AGX_[A-Z0-9_]*|ASAHI_[A-Z0-9_]*|GB_[A-Z0-9_]*|MTL_[A-Z0-9_]*|DXVK_[A-Z0-9_]*|VKD3D_[A-Z0-9_]*)=' | cut -d= -f1 | sort -u); do
     [ $first = 1 ] || printf ','; first=0
     printf '"%s":%s' "$k" "$(jstr "$(printenv "$k")")"
   done

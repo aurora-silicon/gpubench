@@ -28,7 +28,7 @@ typedef struct {
    float sun_dir[4];       /* xyz (towards the sun), w = intensity */
    float params[4];        /* tmax, origin offset scale, ambient, 0 */
    uint32_t ip[4];         /* width, height, frame, flags (RT_UBO_*) */
-   uint32_t ip2[4];        /* rpp, bounces, instance count, 0 */
+   uint32_t ip2[4];        /* rpp, bounces, instance count, check sample grid (census, common/rtcheck.h) */
 } rt_frame_ubo;                                                              /* 192 bytes */
 enum { RT_UBO_SHADOWS = 1, RT_UBO_ALPHA = 2, RT_UBO_COUNT = 4 };
 

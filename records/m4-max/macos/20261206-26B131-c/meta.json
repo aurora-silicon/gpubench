@@ -1,0 +1,49 @@
+{
+ "schema": "gpubench-record/1",
+ "device": "m4-max",
+ "os": "macos",
+ "os_version": "27.2.1",
+ "os_build": "26B131",
+ "kernel": "Darwin Kernel Version 27.2.0: Wed Oct 14 23:44:56 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6041",
+ "kernel_module": null,
+ "driver": {
+  "schema": "gpubench-info/1",
+  "api": "metal",
+  "device_name": "Apple M4 Max",
+  "os_version": "Version 27.2.1 (Build 26B131)",
+  "os_build": "26B131",
+  "hw_model": "Mac16,5",
+  "gpu_family": "apple9",
+  "recommended_working_set_bytes": 55662788608,
+  "unified_memory": true,
+  "counter_sampling_stage_boundary": true
+ },
+ "mesa_sha": null,
+ "gpu": {
+  "name": "Apple M4 Max"
+ },
+ "firmware": null,
+ "date_utc": "2026-12-06T21:16:01Z",
+ "host": "m4-max",
+ "suite_sha": "035d07d",
+ "runner": {
+  "plans": "suite/plan.txt rt/plan.txt",
+  "chunks": "core-a,core-b,multi,feat",
+  "env": {
+   "GB_VERIFY": "1"
+  },
+  "duration_s": 149
+ },
+ "state_before": {
+  "therm": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "powermetrics": null,
+  "loadavg": "{ 1.95 2.68 2.80 }"
+ },
+ "state_after": {
+  "therm": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "powermetrics": null,
+  "loadavg": "{ 2.68 2.71 2.79 }"
+ },
+ "health": null,
+ "notes": "J616c MacBook Pro 16-inch M4 Max (40-core GPU), macOS 27.2.1 (26B131), standard reference (core-a,core-b,multi,feat), Energy Mode Automatic, AC power"
+}

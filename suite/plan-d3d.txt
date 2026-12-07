@@ -1,0 +1,31 @@
+# gpubench Direct3D plan: gpubench-d3d11 (DXVK native) and gpubench-d3d12 (vkd3d-proton native).
+# Run via: tools/run-linux.sh --api d3d11 (or d3d12), which runs this plan by default
+# (d3d12 adds suite/plan-d3d12.txt). The cases are those of tools/run-d3d.sh; every
+# line checks its output (--verify). The compile.pso lines time cold compiles only
+# when the shader caches are off: MESA_SHADER_CACHE_DISABLE=true DXVK_STATE_CACHE=0
+# VKD3D_SHADER_CACHE_PATH=0 for the run (runner.env keeps them).
+#
+# chunk      lane   test             arguments
+d3d-light    suite  render.light     --verify --param kind=tri --depths 1,8,32
+d3d-heavy    suite  render.heavy     --verify --param kind=opaque --param res=1080p --depths 1,4
+d3d-heavy    suite  render.heavy     --verify --param kind=fill --param res=1080p --depths 1,4
+d3d-heavy    suite  render.heavy     --verify --param kind=fill --param res=1080p --param msaa=4 --depths 1,4
+d3d-draws    suite  render.draws     --verify --param mode=direct --param draws=2048 --depths 1,4
+d3d-draws    suite  render.draws     --verify --param mode=instanced --param draws=2048 --depths 1,4
+d3d-draws    suite  render.draws     --verify --param mode=indirect --param draws=2048 --depths 1,4
+d3d-deferred suite  render.deferred  --verify --param mode=dram --param res=1080p --param msaa=1 --depths 1,2
+d3d-deferred suite  render.deferred  --verify --param mode=dram --param res=1080p --param msaa=4 --depths 1,2
+d3d-shadow   suite  render.shadow    --verify --param mode=depth_only --param res=2048 --depths 1,2
+d3d-shadow   suite  render.shadow    --verify --param mode=alpha_test --param res=2048 --depths 1,2
+d3d-postfx   suite  render.postfx    --verify --param res=1440p --param msaa=1 --depths 1,2
+d3d-postfx   suite  render.postfx    --verify --param res=1440p --param msaa=4 --depths 1,2
+d3d-compute  suite  compute.light    --verify --depths 1,8,32
+d3d-compute  suite  compute.heavy    --verify --param kind=alu --depths 1,4
+d3d-compute  suite  compute.heavy    --verify --param kind=bw --depths 1,4
+d3d-compute  suite  compute.conv2d   --verify --param kind=gaussian --param res=1080p --depths 1,4
+d3d-xfer     suite  transfer.ops     --verify --param kind=clear_4m --depths 1,4
+d3d-xfer     suite  transfer.ops     --verify --param kind=copy_b2i --depths 1,4
+d3d-xfer     suite  transfer.ops     --verify --param kind=mipchain --depths 1,4
+d3d-compile  suite  compile.pso      --verify --param kind=compute --param count=32
+d3d-compile  suite  compile.pso      --verify --param kind=graphics --param count=32
+d3d-sync     suite  sync.signal      --verify --param kind=host

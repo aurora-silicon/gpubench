@@ -66,8 +66,9 @@ if(WAYLAND_FOUND AND WAYLAND_SCANNER AND WL_PROTOCOLS)
 endif()
 
 add_executable(gpubench-rt-vk
-  common/params.c common/scene.c common/json.c common/util.c common/result.c common/trav.c
+  common/params.c common/scene.c common/json.c common/util.c common/result.c common/trav.c common/asupdate.c common/rtcheck.c common/scene_ref.c
   vulkan/main_vk.c vulkan/vkutil.c vulkan/vkstream.c vulkan/scene_vk.c vulkan/micro_vk.c vulkan/vtrace_vk.c
+  vulkan/asupdate_vk.c
   ${RT_GEN}/spv_embed.c ${RT_GEN}/presets_ini.c ${RT_WIN_SRC})
 set_target_properties(gpubench-rt-vk PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_compile_definitions(gpubench-rt-vk PRIVATE _GNU_SOURCE)

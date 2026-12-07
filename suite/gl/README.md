@@ -57,7 +57,9 @@ Missing compute, FMA, or matched local-size support produces `status=skip`.
 One EGL default device and one context are supported. `--mode queues` and
 `procs`, and depths outside 1..64, produce explicit skips. Nonzero `--device`
 is rejected; use the platform's EGL device selection environment when needed.
-`--verify` checks deterministic render/compute readback before timing.
+`--verify` poisons the output before each pass and checks the drained pass's
+full render target or compute output (the geometry workload: one covered pixel;
+ALU: sampled lanes). A mismatch reports `status=fail` with `check.valid=false`.
 
 ## Timing and comparison limits
 
@@ -86,6 +88,10 @@ render-pass boundaries, or identical scheduling. The fill workload is already
 blended, so use `opaque` versus `fill` to examine blend cost. The `opaque` rate counts requested layers; hidden-surface removal may eliminate
 covered fragments. `texture` retains blending so all layers contribute. The minimal
 texture test measures one cached lookup, not a texture bandwidth sweep.
+The multisample workloads (`compress.bw kind=msaa4`, `render.postfx msaa=4`)
+invalidate the multisample attachments after `glBlitFramebuffer` resolves
+them, matching the Vulkan `DONT_CARE` and Metal `MultisampleResolve` store
+actions; otherwise GL must keep every sample in memory.
 
 ## Paired native-versus-Zink commands
 

@@ -38,6 +38,40 @@ After the timed windows a census frame, always frame 0, counts the rays (atomics
 frames), measures the reflective pixel fraction and the image CRC, and can be written as PNG
 (`--png`); the census is identical on every device.
 
+### Output check (`check`, `common/rtcheck.h`)
+
+The census frame also verifies the output, so every `rt.scene` row carries
+`"check": {"valid": ..., "crc": ...}`. The exact image CRC cannot be the check: last-bit float
+differences (G-buffer precision, traversal, and the compilers' fused multiply-adds in the shared scene
+generator) make it differ between drivers and APIs, while each driver's own CRC is deterministic.
+Instead:
+
+- The census runs the reflection pass with a check variant of its pipeline (specialization
+  constant / function constant `CHECK`; the timed frames' pipeline is compiled without it). For a
+  fixed grid of up to 64 x 36 sample pixels it writes, after the ray counters, each pixel's
+  coverage, primary shadow hit, reflective flag, ray counts and, for each reflection ray (the first
+  16 of rpp x bounces), the hit instance and primitive and the hit's shadow result. The records and
+  the image readback are poisoned before the census.
+- After the census the CPU traces the same pixels against the same scene (frame-0 transforms, water
+  deformed at t = 0, alpha holes, back-face culling of the raster pass), with its own BVH in double
+  precision, and shades the paths as `shaders/rtshade.glsl` does. Its geometry comes from
+  `common/scene_ref.c`, the scene generator compiled the same way on every platform.
+- Every path is traced five times: as is, and with the primary ray, the surface normal and each hit
+  normal nudged (2e-3 rad for the normal, about five times the RGBA16F G-buffer's error). An item
+  is compared only where all five traces agree, so edges and silhouettes are skipped rather than
+  failed.
+- `valid`: every record written, at least half of the samples comparable, at most one plus 1% of
+  the compared samples, reflection rays and reflection hits different, the reflective flag in the
+  image alpha matching, the ray counters within 10% (+0.005 rays per pixel) of the CPU's estimate
+  from the samples, and the reflective-pixel fraction within 0.03. An invalid row has
+  `status: fail`.
+- `crc`: the CRC of the CPU reference (coverage, shadow and reflective bits, ray counts and hit
+  instances, with which of them are compared), not of the GPU output, so it is the same for every
+  driver and API running the same configuration.
+
+The CPU reference takes from 20 ms (`light`) to about 2 s (`extreme`) once per run, after the
+census; it does not overlap any timed frame.
+
 ### Presets (`presets/presets.ini`)
 
 | Preset | Resolution | Unique / instanced tris | Instances | Dynamics | Rays |
@@ -69,6 +103,37 @@ the exact numbers.)
   triangles tiling a square, one hit per ray) and `gap` (`tris` planes whose boxes leave a gap of
   `eps` beside the rays, which measures how tightly child boxes are encoded). Metrics as `rt.rays`.
 
+- `rt.asupdate`: the ray-tracing frame of GTA V Enhanced, about 200 bottom-level updates a frame
+  (`common/asupdate.h`). `count` (default 207) updatable BLAS of 108 to 6000 triangles in one to four
+  geometries each (338,468 triangles at 207) are updated in place every frame, then a TLAS over one
+  instance per BLAS is rebuilt. Each frame first copies its pose (A on even frames, B on odd) into
+  the live vertex buffer. `place=packed` (default) puts every BLAS, its update scratch and a 256-byte
+  guard one after another in one buffer, with each BLAS at a 256-byte aligned address that is never
+  1 KiB aligned, and the TLAS instances hold the addresses `vkGetAccelerationStructureDeviceAddressKHR`
+  returns: the layout vkd3d-proton gives D3D12 structures. `place=separate` gives each BLAS its own
+  buffer. `batch=1` (default) records every update in one `vkCmdBuildAccelerationStructuresKHR` call,
+  `batch=0` one call each. Metal places structures itself (`packed` allocates them from one heap) and
+  refits one structure per call, so `batch` does not change the Metal work. Metrics: `gpu_update_us`
+  (the update call or calls, the primary metric with timestamps), `gpu_tlas_us`, `gpu_us`, `mtri_s`
+  (updated triangles per second), `us_per_submit`. After the measured stream drains, the `rt.trav`
+  shader traces its last TLAS. Two further untimed submissions exercise both pose transitions,
+  with a trace after each. Every checked ray must match its frame's analytic hit distance or the
+  exact miss value of -1. Every update scratch guard must retain its original value. A structure that is not really
+  updated, keeps stale bounds, overruns its update scratch or is referenced at the wrong address fails
+  the check (or loses the device).
+
+  `op=build` models the frames where GTA V Enhanced builds new bottom-level structures, about 20 a
+  frame and hundreds after a camera cut, each in its own call: every frame builds every BLAS anew
+  (`PREFER_FAST_TRACE | ALLOW_COMPACTION`, its own scratch region and guard) instead of updating it,
+  and follows each build with the post-build info vkd3d-proton records for a new D3D12 structure: a
+  barrier, `vkCmdWriteAccelerationStructuresPropertiesKHR` of the compacted size into a query and
+  `vkCmdCopyQueryPoolResults` into a buffer. Use `batch=0` for the game's one call per structure
+  (`batch=1` builds them all in one call, then one query). Metal builds each structure and writes its
+  compacted size (`writeCompactedAccelerationStructureSize`) in the same encoder. `gpu_update_us` is
+  then the builds and their queries. The check adds: every copied compacted size must be nonzero and
+  at most the structure's size. Example (one steady GTA V frame): `--param op=build --param count=24
+  --param batch=0`.
+
 ## Executor interface
 
 Both executors implement the suite's interface (`suite/README.md`, "Executor interface") and print
@@ -81,6 +146,7 @@ gpubench-rt-vk --test rt.scene --param preset=medium [--param rpp=4 ...] [--dept
 gpubench-rt-vk --test rt.asbuild --param kind=blas --param tris=262144
 gpubench-rt-vk --test rt.rays --param kind=incoherent --depths 1,2,4,8,16,32,64
 gpubench-rt-vk --test rt.trav --param kind=comb --param tris=64
+gpubench-rt-vk --test rt.asupdate --param count=207 --param place=packed --param batch=1 --depths 1,2
    [--warmup-ms N] [--runs N] [--run-ms N] [--timestamps on|off] [--device N]
 ```
 
@@ -159,8 +225,9 @@ The standalone plan and record helpers are also available under `rt/tools/`. Set
 
 ## Files
 
-- `common/`: parameters and presets, scene generator, JSON/record helpers, PNG writer (shared by
-  both executors).
+- `common/`: parameters and presets, scene generator, `rt.trav` and `rt.asupdate` geometry and
+  checks, the output check's CPU reference (`rtcheck.c`, `scene_ref.c`), JSON/record helpers, PNG
+  writer (shared by both executors).
 - `shaders/`: GLSL (`*.comp`, `*.vert`, `*.frag`, `rtpipe.*`, includes `*.glsl`) and the MSL twin
   `rt.metal` (one function per GLSL shader, same algorithm and layouts).
 - `vulkan/`: the Vulkan executor. `metal/`: the Metal executor and its build script.

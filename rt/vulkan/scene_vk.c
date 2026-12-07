@@ -4,6 +4,7 @@
  * [rt] reflections + shadows, [composite]. The Metal executor (rt/metal/main.m) does the same
  * passes with the same data. */
 #include "../common/result.h"
+#include "../common/rtcheck.h"
 #include "../common/scene.h"
 #include "../common/util.h"
 #include "rtvk.h"
@@ -48,6 +49,7 @@ typedef struct scn {
    VkDescriptorSetLayout l_gb, l_rt, l_comp, l_def;
    VkPipelineLayout pl_gb, pl_rt, pl_comp, pl_def;
    VkPipeline p_gb_opaque, p_gb_sail, p_rt, p_comp, p_def;
+   VkPipeline p_rt_chk;   /* the census frame's reflection pass with the output check (common/rtcheck.h) */
    VkDescriptorPool dpool;
    VkDescriptorSet set_def;
    slot_t slots[VK_STREAM_MAX];
@@ -61,6 +63,9 @@ typedef struct scn {
    rt_vec pass_us[NPASS], frame_us;
    double init_ms[3], init_wall_ms;
    rt_vtrace vtrace;  /* ray-tracing pipeline variant (trace=pipeline) */
+   rt_vtrace vtrace_chk;
+   size_t chk_words;  /* check records after the four ray counters */
+   rt_check *chk;     /* CPU reference, built after the first census */
    rt_params pcopy;   /* rt.rays: the static variant of the parameters */
    int nort;          /* RTB_NO_RT=1 debug: no AS, stub RT pass (devices without ray queries) */
 } scn;
@@ -328,6 +333,21 @@ static VkResult create_pipelines(scn *s)
                                         .layout = cp[i].l};
       VKC(vkCreateComputePipelines(c->dev, VK_NULL_HANDLE, 1, &ci, NULL, cp[i].out));
    }
+   if (!s->nort) {
+      /* the census frame's variant: CHECK (specialization constant 0) writes the check records */
+      VkBool32 chk = VK_TRUE;
+      VkSpecializationMapEntry me = {0, 0, sizeof(VkBool32)};
+      VkSpecializationInfo si = {1, &me, sizeof(chk), &chk};
+      VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                                        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                                                  .module = m_rt,
+                                                  .pName = "main",
+                                                  .pSpecializationInfo = &si},
+                                        .layout = s->pl_rt};
+      vk_marker("rt_reflect_check");
+      VKC(vkCreateComputePipelines(c->dev, VK_NULL_HANDLE, 1, &ci, NULL, &s->p_rt_chk));
+   }
 
    /* G-buffer pipelines: opaque (back-face culled) and sail (two-sided, alpha-tested with --alpha 1) */
    VkVertexInputBindingDescription vb = {0, sizeof(rt_vertex), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -550,9 +570,10 @@ static VkResult create_resources(scn *s, uint32_t nslots)
    memcpy(s->ibuf.map, sc->indices, (size_t)sc->nindices * 4);
    VKC(vk_buf_create(c, &s->info, (VkDeviceSize)sc->ninst * sizeof(rt_instinfo), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1));
    memcpy(s->info.map, sc->info, (size_t)sc->ninst * sizeof(rt_instinfo));
-   VKC(vk_buf_create(c, &s->counters, 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1));
-   memset(s->counters.map, 0, 16);
    uint32_t W = s->p->width, H = s->p->height;
+   s->chk_words = rt_check_words(W, H);
+   VKC(vk_buf_create(c, &s->counters, 16 + 4 * s->chk_words, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1));
+   memset(s->counters.map, 0, 16 + 4 * s->chk_words);
    VKC(vk_buf_create(c, &s->readback, (VkDeviceSize)W * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1));
    s->nslots = nslots;
    for (uint32_t i = 0; i < nslots; i++) {
@@ -731,10 +752,12 @@ static VkResult record_frame(void *user, uint32_t slot, uint64_t k, VkCommandBuf
    if (ps) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s->qp, q0 + 3);
 
    /* reflections and shadows */
+   /* the census frame runs the variant with the output check */
+   int chk = s->census && !s->nort;
    if (p->trace_mode == RT_TRACE_PIPELINE) {
-      rt_vtrace_record(&s->vtrace, cb, s->slots[slot].rt, p->width, p->height);
+      rt_vtrace_record(chk ? &s->vtrace_chk : &s->vtrace, cb, s->slots[slot].rt, p->width, p->height);
    } else {
-      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s->p_rt);
+      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, chk ? s->p_rt_chk : s->p_rt);
       vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s->pl_rt, 0, 1, &s->slots[slot].rt, 0, NULL);
       vkCmdDispatch(cb, (p->width + 7) / 8, (p->height + 7) / 8, 1);
    }
@@ -785,7 +808,10 @@ static void destroy(scn *s)
    if (!c || !c->dev) return;
    vkDeviceWaitIdle(c->dev);
    rt_vtrace_destroy(&s->vtrace, c);
-   VkPipeline ps[] = {s->p_gb_opaque, s->p_gb_sail, s->p_rt, s->p_comp, s->p_def};
+   rt_vtrace_destroy(&s->vtrace_chk, c);
+   rt_check_free(s->chk);
+   s->chk = NULL;
+   VkPipeline ps[] = {s->p_gb_opaque, s->p_gb_sail, s->p_rt, s->p_comp, s->p_def, s->p_rt_chk};
    for (unsigned i = 0; i < sizeof(ps) / sizeof(ps[0]); i++) if (ps[i]) vkDestroyPipeline(c->dev, ps[i], NULL);
    VkPipelineLayout pls[] = {s->pl_gb, s->pl_rt, s->pl_comp, s->pl_def};
    for (unsigned i = 0; i < 4; i++) if (pls[i]) vkDestroyPipelineLayout(c->dev, pls[i], NULL);
@@ -855,13 +881,13 @@ static int run_depth(scn *s, uint32_t depth)
    char therm0[2048], therm1[2048];
    rt_thermal_snapshot(therm0, sizeof(therm0));
    if (init_build(s) != VK_SUCCESS) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "initial acceleration-structure build failed");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "initial acceleration-structure build failed");
       return -1;
    }
    vk_stream st;
    vk_stream_ops ops = {s, record_frame, complete_frame};
    if (vk_stream_init(&st, c, depth, ops) != VK_SUCCESS) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "stream init failed");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "stream init failed");
       return -1;
    }
    vk_stream_stats un = {0}, tm = {0};
@@ -879,8 +905,13 @@ static int run_depth(scn *s, uint32_t depth)
    uint32_t cnt[4] = {0};
    double refl_frac = -1;
    uint32_t crc = 0;
+   rt_check_result chk = {0};
+   int checked = 0;
    if (vr == VK_SUCCESS) {
+      /* counters zeroed; check records and the image readback poisoned */
       memset(s->counters.map, 0, 16);
+      memset((uint8_t *)s->counters.map + 16, 0xff, 4 * s->chk_words);
+      memset(s->readback.map, 0xa5, (size_t)p->width * p->height * 4);
       s->census = 1;
       s->frame = 0; /* the census always renders frame 0: same image and rays on every device */
       vr = vk_stream_submit(&st, 0);
@@ -890,6 +921,18 @@ static int run_depth(scn *s, uint32_t depth)
          memcpy(cnt, s->counters.map, 16);
          refl_frac = rt_alpha_fraction(s->readback.map, p->width, p->height, p->width * 4);
          crc = rt_crc32(0, s->readback.map, (size_t)p->width * p->height * 4);
+         /* output check: the CPU reference of the census frame, traced once per run */
+         if (!s->nort) {
+            if (!s->chk) {
+               uint64_t tc = rt_now_ns();
+               s->chk = rt_check_create(&s->sc, p);
+               fprintf(stderr, "check: CPU reference in %.1f ms\n", (rt_now_ns() - tc) / 1e6);
+            }
+            if (s->chk) {
+               rt_check_compare(s->chk, (const uint32_t *)s->counters.map + 4, cnt, s->readback.map, &chk);
+               checked = 1;
+            }
+         }
          if (r->png[0]) {
             char path[600];
             if (r->ndepths > 1) snprintf(path, sizeof(path), "%.*s-d%u.png", (int)strcspn(r->png, "."), r->png, depth);
@@ -903,7 +946,7 @@ static int run_depth(scn *s, uint32_t depth)
    rt_thermal_snapshot(therm1, sizeof(therm1));
    if (vr != VK_SUCCESS) {
       snprintf(err, sizeof(err), "Vulkan error %d during the run", vr);
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, err);
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, err);
       vk_stream_stats_free(&un);
       vk_stream_stats_free(&tm);
       rt_vec_free(&win_low);
@@ -912,7 +955,10 @@ static int run_depth(scn *s, uint32_t depth)
 
    rt_json j;
    rt_result_begin(&j, RT_TEST_SCENE, p, r->mode, depth);
-   rt_json_str(&j, "status", "ok");
+   int valid = s->nort || (checked && chk.valid);
+   rt_json_str(&j, "status", valid ? "ok" : "fail");
+   if (!valid) rt_json_str(&j, "error", checked ? "output check failed: the census frame differs from the CPU reference"
+                                                : "output check: the CPU reference could not be built");
    rt_result_windows(&j, r);
    rt_json_str(&j, "primary", "fps");
    rt_json_obj(&j, "metrics");
@@ -941,6 +987,7 @@ static int run_depth(scn *s, uint32_t depth)
    rt_json_int(&j, "frames", (int64_t)un.completions);
    rt_json_int(&j, "frames_timed", (int64_t)tm.completions);
    rt_json_end(&j);
+   if (checked) rt_check_json(&j, &chk);
    rt_json_obj(&j, "info");
    rt_json_str(&j, "api", "vulkan");
    rt_json_str(&j, "device", c->props.deviceName);
@@ -1021,7 +1068,7 @@ static int run_window(scn *s)
    int n = rt_window_run(w, s->r->window_s, window_record, s, s->out.img);
    rt_window_close(w);
    fprintf(stderr, "window: %d frames\n", n);
-   rt_result_skip(RT_TEST_SCENE, p, s->r->mode, RT_WIN_FRAMES, "interactive window mode: no record");
+   rt_result_skip(RT_TEST_SCENE, p, s->r, RT_WIN_FRAMES, "interactive window mode: no record");
    return 0;
 #else
    (void)s;
@@ -1034,19 +1081,19 @@ int rt_vk_scene(vk_ctx *c, const rt_params *p, const rt_run *r)
 {
    if (strcmp(r->mode, "queue")) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "rt.scene runs only in mode=queue");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "rt.scene runs only in mode=queue");
       return 0;
    }
    int nort = getenv("RTB_NO_RT") != NULL;
    if ((!c->has_as || !c->has_rq) && !nort) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "device lacks VK_KHR_acceleration_structure/ray_query");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "device lacks VK_KHR_acceleration_structure/ray_query");
       return 0;
    }
    if (nort) fprintf(stderr, "RTB_NO_RT: debug run without acceleration structures or rays\n");
    if (p->trace_mode == RT_TRACE_PIPELINE && !c->has_rtp) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "device lacks VK_KHR_ray_tracing_pipeline");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "device lacks VK_KHR_ray_tracing_pipeline");
       return 0;
    }
    scn *s = calloc(1, sizeof(scn));
@@ -1071,12 +1118,13 @@ int rt_vk_scene(vk_ctx *c, const rt_params *p, const rt_run *r)
    if (vr == VK_SUCCESS) vr = create_descriptors(s);
    uint64_t tp = rt_now_ns();
    if (vr == VK_SUCCESS) vr = create_pipelines(s);
-   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace, c, s->pl_rt);
+   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace, c, s->pl_rt, 0);
+   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace_chk, c, s->pl_rt, 1);
    if (vr == VK_SUCCESS) fprintf(stderr, "pipelines created in %.1f ms\n", (rt_now_ns() - tp) / 1e6);
    if (vr != VK_SUCCESS) {
       char e[128];
       snprintf(e, sizeof(e), "setup failed (Vulkan error %d)", vr);
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r->mode, r->depths[d], e);
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r, r->depths[d], e);
       rc = 0;
    } else if (r->window) {
       rc = run_window(s) ? 1 : 0;

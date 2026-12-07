@@ -1,0 +1,53 @@
+{
+ "schema": "gpubench-record/1",
+ "device": "m1-max",
+ "os": "macos",
+ "os_version": "27.2",
+ "os_build": "26B123",
+ "kernel": "Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000",
+ "kernel_module": null,
+ "driver": {
+  "schema": "gpubench-info/1",
+  "api": "metal",
+  "device_name": "Apple M1 Max",
+  "os_version": "Version 27.2 (Build 26B123)",
+  "os_build": "26B123",
+  "hw_model": "MacBookPro18,2",
+  "gpu_family": "apple7",
+  "recommended_working_set_bytes": 26800603136,
+  "unified_memory": true,
+  "counter_sampling_stage_boundary": true
+ },
+ "mesa_sha": null,
+ "gpu": {
+  "name": "Apple M1 Max"
+ },
+ "firmware": null,
+ "date_utc": "2026-12-05T21:57:00Z",
+ "host": "m1-max",
+ "suite_sha": "ccd294c",
+ "runner": {
+  "plans": "suite/plan.txt rt/plan.txt",
+  "chunks": "multi",
+  "env": {
+   "GB_VERIFY": "0"
+  },
+  "duration_s": 64
+ },
+ "state_before": {
+  "therm": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "powermetrics": null,
+  "loadavg": "{ 1,50 2,66 3,89 }"
+ },
+ "state_after": {
+  "therm": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "powermetrics": null,
+  "loadavg": "{ 1,15 2,35 3,69 }"
+ },
+ "health": null,
+ "notes": "J316c M1 Max; macOS reference for the Aurora Linux G13C comparison; Energy Mode Automatic; charger connected; idle desktop; multi chunk only with GB_VERIFY=0 because the Metal executor skips mode=queues/procs under --verify",
+ "publication": {
+  "host_label_normalized": true,
+  "measurements_unchanged": true
+ }
+}

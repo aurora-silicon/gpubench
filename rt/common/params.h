@@ -11,7 +11,8 @@
 
 enum rt_as_mode { RT_AS_STATIC = 0, RT_AS_REFIT = 1, RT_AS_REBUILD = 2 };
 enum rt_trace_mode { RT_TRACE_QUERY = 0, RT_TRACE_PIPELINE = 1 };
-enum rt_test { RT_TEST_SCENE = 0, RT_TEST_ASBUILD = 1, RT_TEST_RAYS = 2, RT_TEST_TRAV = 3, RT_TEST_COUNT };
+enum rt_test { RT_TEST_SCENE = 0, RT_TEST_ASBUILD = 1, RT_TEST_RAYS = 2, RT_TEST_TRAV = 3, RT_TEST_ASUPDATE = 4,
+               RT_TEST_COUNT };
 
 typedef struct rt_params {
    char preset[64];
@@ -45,6 +46,11 @@ typedef struct rt_params {
    int compact;            /* asbuild: build with compaction allowed and report the compacted size */
    uint32_t rays;          /* rays, trav: rays per submission */
    float eps;              /* trav gap: gap between the rays and every triangle's box */
+   uint32_t count;         /* asupdate: bottom-level structures updated per frame */
+   char place[16];         /* asupdate: packed | separate */
+   int batch;              /* asupdate: 1 = all updates (or builds) in one build call, 0 = one call each */
+   char op[16];            /* asupdate: refit (update every BLAS) | build (build every BLAS anew, then
+                              query its compacted size, as vkd3d-proton does for D3D12 post-build info) */
 } rt_params;
 
 typedef struct rt_run {

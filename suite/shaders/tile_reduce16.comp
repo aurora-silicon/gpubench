@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// compute.tile_reduce tile=16 (tile_reduce.glsl).
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define TILE 16
+#include "tile_reduce.glsl"

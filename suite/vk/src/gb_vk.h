@@ -63,6 +63,7 @@ struct gb_vk {
    uint32_t mem_host; /* HOST_VISIBLE | HOST_COHERENT, device-local when available */
    uint32_t mem_dev;  /* DEVICE_LOCAL */
    VkCommandPool oneshot_pool;
+   bool exec_props_enabled;
    /* Optional Vulkan 1.2/1.3/1.4 features queried and enabled when present. */
    bool has_local_read;
    bool has_draw_indirect_count;
@@ -173,12 +174,17 @@ void gb_texture_pipe(struct gb_vk *vk, const uint32_t *vs, size_t vs_bytes, cons
 void gb_pipe_destroy(struct gb_vk *vk, struct gb_pipe *p);
 /* Begin dynamic rendering with a cleared color attachment, set viewport/scissor. */
 void gb_begin_render(VkCommandBuffer cb, const struct gb_img *im, const float clear[4]);
+/* gb_begin_render() with the colour attachment's load op given: DONT_CARE for a pass whose draw covers every
+ * pixel, as the Metal suite's MTLLoadActionDontCare. */
+void gb_begin_render_op(VkCommandBuffer cb, const struct gb_img *im, const float clear[4],
+                        VkAttachmentLoadOp load_op);
 
 /* ---- submission streams ----
  * A stream is a ring of `depth` command buffers on one queue with a timeline
  * semaphore. Each submission is recorded fresh. See suite/README.md for the
  * timing method. */
 typedef void (*gb_record_fn)(void *user, VkCommandBuffer cb, uint64_t k);
+typedef void (*gb_record_output_fn)(void *user, VkCommandBuffer cb, int output);
 typedef void (*gb_done_fn)(void *user, uint64_t k, int slot);
 
 /* Records part `part` of submission `k` into its own command buffer. */
@@ -202,6 +208,8 @@ struct gb_stream {
    gb_done_fn done;
    void *user;
    bool failed;
+   gb_record_output_fn record_output;
+   int first_output;
 };
 
 
@@ -229,6 +237,7 @@ struct gb_stream_test {
    int default_depths[GB_MAX_DEPTHS];
    int ndefault;
    bool report_first; /* add first_us (cold first submission) to the first result */
+   bool single_queue; /* the state is shared and cannot be used by concurrent queues */
    void *(*setup)(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t errlen);
    void (*teardown)(struct gb_vk *vk, void *state);
    gb_record_fn record;
@@ -241,7 +250,18 @@ struct gb_stream_test {
    int (*parts)(void *state);
    gb_record_part_fn record_part;
    /* Optional: compare the output of the submissions just run with the
-    * test's reference. Called with the queue idle, once per result. */
+    * test's reference. Called with the queue idle, once per result, or with
+    * --verify after every pass. */
    void (*check)(struct gb_vk *vk, void *state, struct gb_check *chk);
+   /* Optional, --verify only: overwrite the checked output with a value the
+    * workload never produces, before each pass. Called with the queue idle. */
+   void (*poison)(struct gb_vk *vk, void *state);
+   /* With --verify, a workload with no output records this exemption reason
+    * instead of a check. */
+   const char *check_exempt;
+   /* Private outputs are reset before each window and checked after all streams drain. */
+   void (*reset_outputs)(struct gb_vk *vk, void *state, int count);
+   gb_record_output_fn record_output;
+   void (*check_output)(struct gb_vk *vk, void *state, int output, struct gb_check *chk);
 };
 int gb_run_stream_test(const struct gb_opts *o, const struct gb_stream_test *t);
