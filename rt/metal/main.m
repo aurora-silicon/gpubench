@@ -5,6 +5,7 @@
  *              G-buffer, [rt] intersection-query reflections + shadows, [composite]
  *   rt.asbuild one acceleration-structure build per submission
  *   rt.rays    one dispatch of closest-hit intersection queries per submission
+ *   rt.asupdate per-frame refit of many small BLAS, then a TLAS rebuild (common/asupdate.h)
  * Depth N = a ring of N command buffers in flight: before committing k the CPU waits for k - N.
  * Per-pass GPU times come from counter sample buffers at encoder (stage) boundaries; gpu_us is
  * GPUEndTime - GPUStartTime of each command buffer. */
@@ -15,9 +16,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include "../common/asupdate.h"
 #include "../common/json.h"
 #include "../common/params.h"
 #include "../common/result.h"
+#include "../common/rtcheck.h"
 #include "../common/scene.h"
 #include "../common/trav.h"
 #include "../common/util.h"
@@ -296,6 +299,9 @@ typedef struct mscene {
    id<MTLBuffer> ubo[MAXD], xf[MAXD], inst[MAXD];
    uint32_t nslots;
    id<MTLComputePipelineState> p_def, p_rt, p_comp;
+   id<MTLComputePipelineState> p_rt_chk;   /* the census frame's rt_reflect with the output check (common/rtcheck.h) */
+   size_t chk_words;                       /* check records after the four ray counters */
+   rt_check *chk;                          /* CPU reference, built after the first census */
    id<MTLRenderPipelineState> p_gb_opaque, p_gb_sail;
    id<MTLDepthStencilState> ds;
    id<MTLCounterSampleBuffer> sb;
@@ -341,6 +347,15 @@ static MTLAccelerationStructureUsage as_usage(int mode)
 
 static size_t al256(size_t v) { return (v + 255) & ~(size_t)255; }
 
+/* rt_reflect specialized by its CHECK function constant (shaders/rt.metal): NO for the timed frames, YES for
+ * the census frame's variant that writes the output check records. */
+static id<MTLFunction> rt_reflect_fn(bool check, NSError **err)
+{
+   MTLFunctionConstantValues *fc = [MTLFunctionConstantValues new];
+   [fc setConstantValue:&check type:MTLDataTypeBool atIndex:1];
+   return [g_lib newFunctionWithName:@"rt_reflect" constantValues:fc error:err];
+}
+
 static int create_scene(mscene *s, uint32_t nslots)
 {
    rt_scene *sc = &s->sc;
@@ -351,8 +366,9 @@ static int create_scene(mscene *s, uint32_t nslots)
    memcpy(s->ibuf.contents, sc->indices, (size_t)sc->nindices * 4);
    s->info = buf((size_t)sc->ninst * sizeof(rt_instinfo), 1, 1);
    memcpy(s->info.contents, sc->info, (size_t)sc->ninst * sizeof(rt_instinfo));
-   s->counters = buf(16, 1, 1);
-   memset(s->counters.contents, 0, 16);
+   s->chk_words = rt_check_words(p->width, p->height);
+   s->counters = buf(16 + 4 * s->chk_words, 1, 1);
+   memset(s->counters.contents, 0, 16 + 4 * s->chk_words);
    s->readback = buf((size_t)p->width * p->height * 4, 1, 1);
    s->nslots = nslots;
    for (uint32_t i = 0; i < nslots; i++) {
@@ -429,9 +445,10 @@ static int create_scene(mscene *s, uint32_t nslots)
    /* pipelines */
    NSError *err = nil;
    s->p_def = [g_dev newComputePipelineStateWithFunction:[g_lib newFunctionWithName:@"deform"] error:&err];
-   s->p_rt = [g_dev newComputePipelineStateWithFunction:[g_lib newFunctionWithName:@"rt_reflect"] error:&err];
+   s->p_rt = [g_dev newComputePipelineStateWithFunction:rt_reflect_fn(NO, &err) error:&err];
+   s->p_rt_chk = [g_dev newComputePipelineStateWithFunction:rt_reflect_fn(YES, &err) error:&err];
    s->p_comp = [g_dev newComputePipelineStateWithFunction:[g_lib newFunctionWithName:@"composite"] error:&err];
-   if (!s->p_def || !s->p_rt || !s->p_comp) {
+   if (!s->p_def || !s->p_rt || !s->p_rt_chk || !s->p_comp) {
       fprintf(stderr, "compute pipeline: %s\n", err.localizedDescription.UTF8String);
       return -1;
    }
@@ -649,7 +666,7 @@ static int record_frame(void *user, uint32_t slot, uint64_t k, id<MTLCommandBuff
    [re endEncoding];
    /* reflections and shadows */
    id<MTLComputeCommandEncoder> e = compute_enc(s, cb, slot, timed, S_RT0);
-   [e setComputePipelineState:s->p_rt];
+   [e setComputePipelineState:s->census ? s->p_rt_chk : s->p_rt];   /* the census frame runs the output check */
    [e setAccelerationStructure:s->tlas atBufferIndex:0];
    for (id<MTLAccelerationStructure> b in s->blas) [e useResource:b usage:MTLResourceUsageRead];
    [e setBuffer:s->ubo[slot] offset:0 atIndex:1];
@@ -726,7 +743,7 @@ static int scene_depth(mscene *s, uint32_t depth)
    s->census = 0;
    const char *therm0 = thermal_state();
    if (init_build(s)) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "initial acceleration-structure build failed");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "initial acceleration-structure build failed");
       return -1;
    }
    s->tick = tick_ns();
@@ -748,8 +765,13 @@ static int scene_depth(mscene *s, uint32_t depth)
    uint32_t cnt[4] = {0};
    double refl_frac = -1;
    uint32_t crc = 0;
+   rt_check_result chk = {0};
+   int checked = 0;
    if (!rc) {
+      /* counters zeroed; check records and the image readback poisoned */
       memset(s->counters.contents, 0, 16);
+      memset((uint8_t *)s->counters.contents + 16, 0xff, 4 * s->chk_words);
+      memset(s->readback.contents, 0xa5, (size_t)p->width * p->height * 4);
       s->census = 1;
       s->frame = 0; /* the census always renders frame 0: same image and rays on every device */
       rc = stream_submit(&st, 0);
@@ -759,6 +781,16 @@ static int scene_depth(mscene *s, uint32_t depth)
          memcpy(cnt, s->counters.contents, 16);
          refl_frac = rt_alpha_fraction(s->readback.contents, p->width, p->height, p->width * 4);
          crc = rt_crc32(0, s->readback.contents, (size_t)p->width * p->height * 4);
+         /* output check: the CPU reference of the census frame, traced once per run */
+         if (!s->chk) {
+            uint64_t tc = rt_now_ns();
+            s->chk = rt_check_create(&s->sc, p);
+            fprintf(stderr, "check: CPU reference in %.1f ms\n", (rt_now_ns() - tc) / 1e6);
+         }
+         if (s->chk) {
+            rt_check_compare(s->chk, (const uint32_t *)s->counters.contents + 4, cnt, s->readback.contents, &chk);
+            checked = 1;
+         }
          if (r->png[0]) {
             char path[600];
             if (r->ndepths > 1) snprintf(path, sizeof(path), "%.*s-d%u.png", (int)strcspn(r->png, "."), r->png, depth);
@@ -770,13 +802,16 @@ static int scene_depth(mscene *s, uint32_t depth)
       }
    }
    if (rc) {
-      rt_result_fail(RT_TEST_SCENE, p, r->mode, depth, "Metal command buffer error during the run");
+      rt_result_fail(RT_TEST_SCENE, p, r, depth, "Metal command buffer error during the run");
       stats_free(&un); stats_free(&tm); rt_vec_free(&win_low);
       return -1;
    }
    rt_json j;
    rt_result_begin(&j, RT_TEST_SCENE, p, r->mode, depth);
-   rt_json_str(&j, "status", "ok");
+   int valid = checked && chk.valid;
+   rt_json_str(&j, "status", valid ? "ok" : "fail");
+   if (!valid) rt_json_str(&j, "error", checked ? "output check failed: the census frame differs from the CPU reference"
+                                                : "output check: the CPU reference could not be built");
    rt_result_windows(&j, r);
    rt_json_str(&j, "primary", "fps");
    rt_json_obj(&j, "metrics");
@@ -807,6 +842,7 @@ static int scene_depth(mscene *s, uint32_t depth)
    rt_json_int(&j, "frames", (int64_t)un.completions);
    rt_json_int(&j, "frames_timed", (int64_t)tm.completions);
    rt_json_end(&j);
+   if (checked) rt_check_json(&j, &chk);
    rt_json_obj(&j, "info");
    char os[128];
    os_version(os, sizeof(os));
@@ -869,16 +905,16 @@ static int scene_depth(mscene *s, uint32_t depth)
 static int run_scene(const rt_params *p, const rt_run *r)
 {
    if (strcmp(r->mode, "queue")) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "rt.scene runs only in mode=queue");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "rt.scene runs only in mode=queue");
       return 0;
    }
    if (!g_dev.supportsRaytracing) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "device lacks ray tracing");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "device lacks ray tracing");
       return 0;
    }
    if (p->trace_mode == RT_TRACE_PIPELINE) {
       for (uint32_t d = 0; d < r->ndepths; d++)
-         rt_result_skip(RT_TEST_SCENE, p, r->mode, r->depths[d], "Metal has no ray-tracing pipeline (trace=pipeline is Vulkan only)");
+         rt_result_skip(RT_TEST_SCENE, p, r, r->depths[d], "Metal has no ray-tracing pipeline (trace=pipeline is Vulkan only)");
       return 0;
    }
    mscene *s = calloc(1, sizeof(mscene));
@@ -893,7 +929,7 @@ static int run_scene(const rt_params *p, const rt_run *r)
            (unsigned long long)s->sc.instanced_tris, s->sc.ninst, s->sc.nmeshes);
    uint64_t t0 = rt_now_ns();
    if (create_scene(s, maxd)) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r->mode, r->depths[d], "setup failed");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_fail(RT_TEST_SCENE, p, r, r->depths[d], "setup failed");
    } else {
       fprintf(stderr, "setup %.1f ms\n", (rt_now_ns() - t0) / 1e6);
       for (uint32_t d = 0; d < r->ndepths; d++)
@@ -903,6 +939,7 @@ static int run_scene(const rt_params *p, const rt_run *r)
    free(s->bscratch_off);
    for (uint32_t m = 0; m < s->sc.nmeshes; m++) s->bdesc[m] = nil;
    free((void *)s->bdesc);
+   rt_check_free(s->chk);
    rt_scene_free(&s->sc);
    free(s);
    return 0;
@@ -1152,7 +1189,7 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
    uint64_t t0 = rt_now_ns();
    if ((test == RT_TEST_ASBUILD ? setup_asbuild(&m, depth)
         : test == RT_TEST_TRAV ? setup_trav(&m, depth) : setup_rays(&m, depth))) {
-      rt_result_fail(test, p, r->mode, depth, "setup failed");
+      rt_result_fail(test, p, r, depth, "setup failed");
       return -1;
    }
    mtl_stream st = {.depth = depth, .next = 1, .unretained = 1, .user = &m,
@@ -1173,7 +1210,7 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
       memcpy(&m.compacted, sz.contents, 8);
    }
    if (rc) {
-      rt_result_fail(test, p, r->mode, depth, "Metal command buffer error during the run");
+      rt_result_fail(test, p, r, depth, "Metal command buffer error during the run");
       stats_free(&un); stats_free(&tm);
       return -1;
    }
@@ -1254,29 +1291,449 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
 static int run_micro(const rt_params *p, const rt_run *r, int test)
 {
    if (strcmp(r->mode, "queue")) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r->mode, r->depths[d], "rt micro-tests run only in mode=queue");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r, r->depths[d], "rt micro-tests run only in mode=queue");
       return 0;
    }
    if (!g_dev.supportsRaytracing) {
-      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r->mode, r->depths[d], "device lacks ray tracing");
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r, r->depths[d], "device lacks ray tracing");
       return 0;
    }
    if (test == RT_TEST_ASBUILD && strcmp(p->kind, "blas") && strcmp(p->kind, "refit") && strcmp(p->kind, "tlas")) {
-      rt_result_fail(test, p, r->mode, r->depths[0], "kind must be blas, refit or tlas");
+      rt_result_fail_depths(test, p, r, "kind must be blas, refit or tlas");
       return 0;
    }
    if (test == RT_TEST_RAYS && strcmp(p->kind, "coherent") && strcmp(p->kind, "incoherent")) {
-      rt_result_fail(test, p, r->mode, r->depths[0], "kind must be coherent or incoherent");
+      rt_result_fail_depths(test, p, r, "kind must be coherent or incoherent");
       return 0;
    }
    if (test == RT_TEST_TRAV && strcmp(p->kind, "miss") && strcmp(p->kind, "single") && strcmp(p->kind, "comb") &&
        strcmp(p->kind, "grid") && strcmp(p->kind, "gap")) {
-      rt_result_fail(test, p, r->mode, r->depths[0], "kind must be miss, single, comb, grid or gap");
+      rt_result_fail_depths(test, p, r, "kind must be miss, single, comb, grid or gap");
       return 0;
    }
    for (uint32_t d = 0; d < r->ndepths; d++)
       @autoreleasepool {
          if (micro_depth(p, r, test, r->depths[d])) break;
+      }
+   return 0;
+}
+
+/* ---------------- rt.asupdate ---------------- */
+
+/* common/asupdate.h, with the Vulkan executor's frame: blit the frame's pose into the live vertex
+ * buffer, refit every BLAS in one encoder, rebuild the TLAS in a second encoder; stage-boundary
+ * samples around both encoders. Metal places structures itself: place=packed allocates every BLAS
+ * from one heap, place=separate each from the device. Metal has one refit call per structure, so
+ * `batch` does not change the Metal work. op=build builds every BLAS anew instead (no refit usage, its own
+ * scratch region) and writes its compacted size right after its build, in the same encoder. */
+
+enum { AU_UPD0, AU_UPD1, AU_TLAS0, AU_TLAS1, AU_NSAMP };
+
+typedef struct masu {
+   const rt_params *p;
+   rt_asu g;
+   int packed;
+   id<MTLBuffer> pose[2], live, ibuf, scratch, instb, tscratch, out;
+   id<MTLHeap> heap;
+   NSMutableArray<id<MTLAccelerationStructure>> *blas;
+   NSMutableArray<MTLPrimitiveAccelerationStructureDescriptor *> *desc;
+   size_t *scr_off, *guard_off;
+   id<MTLAccelerationStructure> tlas;
+   MTLInstanceAccelerationStructureDescriptor *tdesc;
+   id<MTLComputePipelineState> pipe;
+   id<MTLCounterSampleBuffer> sb;
+   int ts_ok;
+   double tick;
+   rt_vec upd_us, tlas_us, frame_us;
+   uint64_t as_bytes, upd_scr_bytes, build_scr_bytes, tlas_bytes;
+   int build_op;           /* op=build */
+   id<MTLBuffer> csize;    /* op=build: 32-bit compacted sizes, count per stream slot */
+   size_t *as_sz;
+   uint32_t csize_bad;
+} masu;
+
+static id<MTLAccelerationStructureCommandEncoder> asu_enc(masu *m, id<MTLCommandBuffer> cb, uint32_t slot, int timed, int i0)
+{
+   MTLAccelerationStructurePassDescriptor *d = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
+   if (timed && m->ts_ok) {
+      d.sampleBufferAttachments[0].sampleBuffer = m->sb;
+      d.sampleBufferAttachments[0].startOfEncoderSampleIndex = (NSUInteger)(slot * AU_NSAMP + i0);
+      d.sampleBufferAttachments[0].endOfEncoderSampleIndex = (NSUInteger)(slot * AU_NSAMP + i0 + 1);
+   }
+   return [cb accelerationStructureCommandEncoderWithDescriptor:d];
+}
+
+static void asu_encode(masu *m, id<MTLCommandBuffer> cb, int pose, uint32_t slot, int timed)
+{
+   id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+   [b copyFromBuffer:m->pose[pose] sourceOffset:0 toBuffer:m->live destinationOffset:0 size:(NSUInteger)m->g.nverts * 12];
+   [b endEncoding];
+   id<MTLAccelerationStructureCommandEncoder> e = asu_enc(m, cb, slot, timed, AU_UPD0);
+   for (uint32_t i = 0; i < m->g.count; i++) {
+      if (m->build_op) {
+         [e buildAccelerationStructure:m->blas[i] descriptor:m->desc[i] scratchBuffer:m->scratch
+                   scratchBufferOffset:m->scr_off[i]];
+         [e writeCompactedAccelerationStructureSize:m->blas[i] toBuffer:m->csize
+                                             offset:((NSUInteger)slot * m->g.count + i) * 4];
+      } else {
+         [e refitAccelerationStructure:m->blas[i] descriptor:m->desc[i] destination:nil scratchBuffer:m->scratch
+                   scratchBufferOffset:m->scr_off[i]];
+      }
+   }
+   [e endEncoding];
+   e = asu_enc(m, cb, slot, timed, AU_TLAS0);
+   [e buildAccelerationStructure:m->tlas descriptor:m->tdesc scratchBuffer:m->tscratch scratchBufferOffset:0];
+   [e endEncoding];
+}
+
+static int asu_record(void *user, uint32_t slot, uint64_t k, id<MTLCommandBuffer> cb, int timed)
+{
+   asu_encode(user, cb, (int)(k & 1), slot, timed);
+   return 0;
+}
+
+static void asu_complete(void *user, uint32_t slot, uint64_t k, int timed, id<MTLCommandBuffer> cb)
+{
+   (void)k; (void)cb;
+   masu *m = user;
+   if (m->build_op) {
+      const uint32_t *s = (const uint32_t *)m->csize.contents + (size_t)slot * m->g.count;
+      for (uint32_t i = 0; i < m->g.count; i++)
+         if (s[i] == 0 || s[i] > m->as_sz[i]) m->csize_bad++;
+   }
+   if (!timed || !m->ts_ok) return;
+   NSData *d = [m->sb resolveCounterRange:NSMakeRange(slot * AU_NSAMP, AU_NSAMP)];
+   const MTLCounterResultTimestamp *ts = d.bytes;
+   if (!ts) return;
+   for (int i = 0; i < AU_NSAMP; i++)
+      if (ts[i].timestamp == 0 || ts[i].timestamp == MTLCounterErrorValue) return;
+   rt_vec_push(&m->upd_us, (double)(ts[AU_UPD1].timestamp - ts[AU_UPD0].timestamp) * m->tick / 1e3);
+   rt_vec_push(&m->tlas_us, (double)(ts[AU_TLAS1].timestamp - ts[AU_TLAS0].timestamp) * m->tick / 1e3);
+   rt_vec_push(&m->frame_us, (double)(ts[AU_TLAS1].timestamp - ts[AU_UPD0].timestamp) * m->tick / 1e3);
+}
+
+static int asu_setup(masu *m, uint32_t depth)
+{
+   const rt_params *p = m->p;
+   if (rt_asu_build(&m->g, p->count)) return -1;
+   const uint32_t n = m->g.count;
+   const size_t vbytes = (size_t)m->g.nverts * 12;
+   for (int i = 0; i < 2; i++) {
+      m->pose[i] = buf(vbytes, 1, 0);
+      memcpy(m->pose[i].contents, m->g.pos[i], vbytes);
+   }
+   m->live = buf(vbytes, 0, 1);
+   m->ibuf = buf((size_t)m->g.nindices * 4, 1, 0);
+   memcpy(m->ibuf.contents, m->g.indices, (size_t)m->g.nindices * 4);
+   m->desc = [NSMutableArray arrayWithCapacity:n];
+   m->blas = [NSMutableArray arrayWithCapacity:n];
+   MTLAccelerationStructureSizes *sz = calloc(n, sizeof(*sz));
+   for (uint32_t i = 0; i < n; i++) {
+      const rt_asu_blas *b = &m->g.b[i];
+      NSMutableArray<MTLAccelerationStructureTriangleGeometryDescriptor *> *gs = [NSMutableArray arrayWithCapacity:b->ngeom];
+      for (uint32_t g = 0; g < b->ngeom; g++) {
+         MTLAccelerationStructureTriangleGeometryDescriptor *t = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+         t.vertexBuffer = m->live;
+         t.vertexBufferOffset = (NSUInteger)b->vbase * 12;
+         t.vertexStride = 12;
+         t.vertexFormat = MTLAttributeFormatFloat3;
+         t.indexBuffer = m->ibuf;
+         t.indexBufferOffset = ((NSUInteger)b->ibase + (NSUInteger)b->geom_tri[g] * 3) * 4;
+         t.indexType = MTLIndexTypeUInt32;
+         t.triangleCount = b->geom_ntris[g];
+         t.opaque = YES;
+         [gs addObject:t];
+      }
+      MTLPrimitiveAccelerationStructureDescriptor *pd = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+      pd.geometryDescriptors = gs;
+      pd.usage = m->build_op ? MTLAccelerationStructureUsageNone : MTLAccelerationStructureUsageRefit;
+      [m->desc addObject:pd];
+      sz[i] = [g_dev accelerationStructureSizesWithDescriptor:pd];
+      m->as_bytes += sz[i].accelerationStructureSize;
+      m->upd_scr_bytes += sz[i].refitScratchBufferSize;
+      m->build_scr_bytes += sz[i].buildScratchBufferSize;
+   }
+   if (m->packed) {
+      NSUInteger hsize = 0;
+      for (uint32_t i = 0; i < n; i++) {
+         MTLSizeAndAlign sa = [g_dev heapAccelerationStructureSizeAndAlignWithSize:sz[i].accelerationStructureSize];
+         hsize = (hsize + sa.align - 1) / sa.align * sa.align + sa.size;
+      }
+      MTLHeapDescriptor *hd = [MTLHeapDescriptor new];
+      hd.type = MTLHeapTypeAutomatic;
+      hd.storageMode = MTLStorageModePrivate;
+      hd.hazardTrackingMode = MTLHazardTrackingModeTracked;
+      hd.size = hsize + 65536;
+      m->heap = [g_dev newHeapWithDescriptor:hd];
+      if (!m->heap) {
+         free(sz);
+         return -1;
+      }
+   }
+   m->scr_off = calloc(n, sizeof(size_t));
+   m->guard_off = calloc(n, sizeof(size_t));
+   m->as_sz = calloc(n, sizeof(size_t));
+   size_t cur = 0, bcur = 0;
+   size_t *boff = calloc(n, sizeof(size_t));
+   for (uint32_t i = 0; i < n; i++) {
+      id<MTLAccelerationStructure> as = m->packed ? [m->heap newAccelerationStructureWithSize:sz[i].accelerationStructureSize]
+                                                  : [g_dev newAccelerationStructureWithSize:sz[i].accelerationStructureSize];
+      if (!as) {
+         free(sz);
+         free(boff);
+         return -1;
+      }
+      [m->blas addObject:as];
+      m->scr_off[i] = al256(cur);
+      m->as_sz[i] = sz[i].accelerationStructureSize;
+      m->guard_off[i] = (m->scr_off[i] + (m->build_op ? sz[i].buildScratchBufferSize : sz[i].refitScratchBufferSize) + 3) &
+                        ~(size_t)3;
+      cur = m->guard_off[i] + RT_ASU_GUARD_BYTES;
+      boff[i] = al256(bcur);
+      bcur = boff[i] + sz[i].buildScratchBufferSize;
+   }
+   free(sz);
+   /* the update scratch regions and their guards: shared, so the guards are filled and read here */
+   m->scratch = buf(cur, 1, 1);
+   if (!m->scratch) {
+      free(boff);
+      return -1;
+   }
+   for (uint32_t i = 0; i < n; i++) {
+      uint32_t *w = (uint32_t *)((char *)m->scratch.contents + m->guard_off[i]);
+      for (uint32_t k = 0; k < RT_ASU_GUARD_BYTES / 4; k++) w[k] = RT_ASU_GUARD_WORD;
+   }
+   m->instb = buf((size_t)n * sizeof(MTLAccelerationStructureInstanceDescriptor), 1, 0);
+   MTLAccelerationStructureInstanceDescriptor *in = m->instb.contents;
+   for (uint32_t i = 0; i < n; i++) {
+      memset(&in[i], 0, sizeof(in[i]));
+      for (int c = 0; c < 3; c++) in[i].transformationMatrix.columns[c].elements[c] = 1.0f;
+      in[i].transformationMatrix.columns[3].elements[0] = m->g.b[i].tx;
+      in[i].transformationMatrix.columns[3].elements[1] = m->g.b[i].ty;
+      in[i].options = MTLAccelerationStructureInstanceOptionNone;
+      /* Keep the setup TLAS invisible so it cannot pass as either measured pose. */
+      in[i].mask = 0;
+      in[i].accelerationStructureIndex = i;
+   }
+   m->tdesc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+   m->tdesc.instancedAccelerationStructures = m->blas;
+   m->tdesc.instanceCount = n;
+   m->tdesc.instanceDescriptorBuffer = m->instb;
+   m->tdesc.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeDefault;
+   MTLAccelerationStructureSizes ts = [g_dev accelerationStructureSizesWithDescriptor:m->tdesc];
+   m->tlas = [g_dev newAccelerationStructureWithSize:ts.accelerationStructureSize];
+   m->tscratch = buf(ts.buildScratchBufferSize, 0, 1);
+   m->tlas_bytes = ts.accelerationStructureSize;
+   if (!m->tlas || !m->tscratch || !m->scratch || !m->instb) {
+      free(boff);
+      return -1;
+   }
+   /* pose A, initial builds (their own scratch), TLAS */
+   id<MTLBuffer> bscr = buf(bcur, 0, 0);
+   id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+   id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+   [bl copyFromBuffer:m->pose[0] sourceOffset:0 toBuffer:m->live destinationOffset:0 size:vbytes];
+   [bl endEncoding];
+   id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
+   for (uint32_t i = 0; i < n; i++)
+      [e buildAccelerationStructure:m->blas[i] descriptor:m->desc[i] scratchBuffer:bscr scratchBufferOffset:boff[i]];
+   [e endEncoding];
+   e = [cb accelerationStructureCommandEncoder];
+   [e buildAccelerationStructure:m->tlas descriptor:m->tdesc scratchBuffer:m->tscratch scratchBufferOffset:0];
+   [e endEncoding];
+   [cb commit];
+   [cb waitUntilCompleted];
+   free(boff);
+   if (cb.status == MTLCommandBufferStatusError) {
+      fprintf(stderr, "initial build failed: %s\n", cb.error.localizedDescription.UTF8String);
+      return -1;
+   }
+   for (uint32_t i = 0; i < n; i++) in[i].mask = 0xff;
+   NSError *err = nil;
+   m->pipe = [g_dev newComputePipelineStateWithFunction:[g_lib newFunctionWithName:@"trav"] error:&err];
+   if (!m->pipe) return -1;
+   m->out = buf((size_t)m->g.rays.nrays * 4, 1, 0);
+   if (m->build_op) {
+      m->csize = buf((size_t)depth * n * 4, 1, 1);
+      if (!m->csize) return -1;
+   }
+   if (g_stage_sampling) {
+      MTLCounterSampleBufferDescriptor *cd = [MTLCounterSampleBufferDescriptor new];
+      cd.counterSet = g_tsset;
+      cd.storageMode = MTLStorageModeShared;
+      cd.sampleCount = depth * AU_NSAMP + 8;
+      m->sb = [g_dev newCounterSampleBufferWithDescriptor:cd error:&err];
+   }
+   m->ts_ok = m->sb != nil;
+   return 0;
+}
+
+/* Trace the completed frame before submitting any more updates. */
+static int asu_check(masu *m, int pose, rt_asu_check *chk, uint32_t *guard_bad)
+{
+   id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+   memset(m->out.contents, 0xff, (size_t)m->g.rays.nrays * sizeof(float));
+   id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+   [e setComputePipelineState:m->pipe];
+   [e setAccelerationStructure:m->tlas atBufferIndex:0];
+   if (m->packed) [e useHeap:m->heap];
+   else
+      for (id<MTLAccelerationStructure> b in m->blas) [e useResource:b usage:MTLResourceUsageRead];
+   [e setBuffer:m->out offset:0 atIndex:1];
+   [e setBytes:&m->g.rays length:sizeof(m->g.rays) atIndex:2];
+   [e dispatchThreadgroups:MTLSizeMake((m->g.rays.nrays + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+   [e endEncoding];
+   [cb commit];
+   [cb waitUntilCompleted];
+   if (cb.status == MTLCommandBufferStatusError) {
+      fprintf(stderr, "check failed: %s\n", cb.error.localizedDescription.UTF8String);
+      return -1;
+   }
+   rt_asu_check_pose(&m->g, pose, m->out.contents, chk);
+   uint32_t changed = 0;
+   for (uint32_t i = 0; i < m->g.count; i++)
+      changed += rt_asu_guard_errors((const uint32_t *)((const char *)m->scratch.contents + m->guard_off[i]),
+                                     RT_ASU_GUARD_BYTES / 4);
+   if (changed > *guard_bad) *guard_bad = changed;
+   return 0;
+}
+
+static void asu_free(masu *m)
+{
+   free(m->scr_off);
+   free(m->guard_off);
+   free(m->as_sz);
+   rt_vec_free(&m->upd_us);
+   rt_vec_free(&m->tlas_us);
+   rt_vec_free(&m->frame_us);
+   rt_asu_free(&m->g);
+}
+
+static int asupdate_depth(const rt_params *p, const rt_run *r, uint32_t depth)
+{
+   masu m = {0};
+   m.p = p;
+   m.packed = !strcmp(p->place, "packed");
+   m.build_op = !strcmp(p->op, "build");
+   if (depth > MAXD) depth = MAXD;
+   uint64_t t0 = rt_now_ns();
+   if (asu_setup(&m, depth)) {
+      rt_result_fail(RT_TEST_ASUPDATE, p, r, depth, "setup failed");
+      asu_free(&m);
+      return -1;
+   }
+   mtl_stream st = {.depth = depth, .next = 1, .unretained = 1, .user = &m, .record = asu_record, .complete = asu_complete};
+   mtl_stream_stats un = {0}, tm = {0};
+   int rc = stream_phase(&st, 0, r->warmup_ms, 0, 0, NULL);
+   if (!rc) rc = stream_phase(&st, r->runs, r->run_ms, r->frames, 0, &un);
+   if (!rc && r->timestamps) {
+      m.tick = tick_ns();
+      rc = stream_phase(&st, 3, r->run_ms, r->frames, 1, &tm);
+   }
+   rt_asu_check chk = {0};
+   uint32_t guard_bad = 0;
+   for (int sample = 0; sample < 3 && !rc; sample++) {
+      if (sample) rc = stream_submit(&st, 0);
+      if (!rc) rc = stream_drain(&st);
+      if (!rc) rc = asu_check(&m, st.done & 1, &chk, &guard_bad);
+   }
+   if (rc) {
+      rt_result_fail(RT_TEST_ASUPDATE, p, r, depth, "Metal command buffer error during the run");
+      stats_free(&un); stats_free(&tm);
+      asu_free(&m);
+      return -1;
+   }
+   int valid = chk.mismatches == 0 && guard_bad == 0 && m.csize_bad == 0 && chk.checked > chk.rays / 2;
+   rt_json j;
+   rt_result_begin(&j, RT_TEST_ASUPDATE, p, r->mode, depth);
+   rt_json_str(&j, "status", valid ? "ok" : "fail");
+   if (!valid) rt_json_str(&j, "error", "check rays, scratch guards or compacted sizes do not match");
+   rt_result_windows(&j, r);
+   int stamped = r->timestamps && m.upd_us.n;
+   rt_json_str(&j, "primary", stamped ? "gpu_update_us" : "us_per_submit");
+   rt_json_obj(&j, "metrics");
+   rt_vec ups = {0}, ups_t = {0}, rate = {0};
+   for (size_t i = 0; i < un.rate.n; i++) rt_vec_push(&ups, 1e6 / un.rate.v[i]);
+   for (size_t i = 0; i < tm.rate.n; i++) rt_vec_push(&ups_t, 1e6 / tm.rate.v[i]);
+   for (size_t i = 0; i < m.upd_us.n; i++)
+      if (m.upd_us.v[i] > 0) rt_vec_push(&rate, (double)m.g.ntris / m.upd_us.v[i]);
+   rt_metric(&j, "us_per_submit", "us", "lower", ups.v, ups.n, 1);
+   rt_metric(&j, "gpu_update_us", "us", "lower", m.upd_us.v, m.upd_us.n, 0);
+   rt_metric(&j, "gpu_tlas_us", "us", "lower", m.tlas_us.v, m.tlas_us.n, 0);
+   rt_metric(&j, "gpu_us", "us", "lower", m.frame_us.v, m.frame_us.n, 0);
+   rt_metric(&j, "gpu_cb_us", "us", "lower", tm.gpu_us.v, tm.gpu_us.n, 0);
+   rt_metric(&j, "mtri_s", "Mtri/s", "higher", rate.v, rate.n, 0);
+   rt_metric(&j, "latency_us", "us", "lower", un.latency_us.v, un.latency_us.n, 0);
+   rt_metric(&j, "record_cpu_us", "us", "lower", un.record_us.v, un.record_us.n, 0);
+   rt_metric(&j, "submit_cpu_us", "us", "lower", un.submit_us.v, un.submit_us.n, 0);
+   rt_metric(&j, "us_per_submit_timed", "us", "lower", ups_t.v, ups_t.n, 1);
+   rt_json_end(&j);
+   rt_vec_free(&ups); rt_vec_free(&ups_t); rt_vec_free(&rate);
+   rt_json_obj(&j, "counts");
+   rt_json_int(&j, "submits", (int64_t)un.completions);
+   rt_json_int(&j, "submits_timed", (int64_t)tm.completions);
+   rt_json_end(&j);
+   rt_json_obj(&j, "check");
+   rt_json_int(&j, "rays", chk.rays);
+   rt_json_int(&j, "checked", chk.checked);
+   rt_json_int(&j, "hits", chk.hits);
+   rt_json_int(&j, "expected_hits", chk.expected_hits);
+   rt_json_int(&j, "mismatches", chk.mismatches);
+   rt_json_int(&j, "guard_words_changed", guard_bad);
+   if (m.build_op) rt_json_int(&j, "compacted_size_errors", m.csize_bad);
+   char crc_hex[9];
+   snprintf(crc_hex, sizeof(crc_hex), "%08x", rt_asu_check_crc(&chk));
+   rt_json_str(&j, "crc", crc_hex);
+   rt_json_bool(&j, "valid", valid);
+   rt_json_end(&j);
+   rt_json_obj(&j, "info");
+   char os[128];
+   os_version(os, sizeof(os));
+   rt_json_str(&j, "api", "metal");
+   rt_json_str(&j, "device", g_dev.name.UTF8String);
+   rt_json_str(&j, "driver", os);
+   rt_json_int(&j, "blas", m.g.count);
+   rt_json_int(&j, "geometries", m.g.ngeoms);
+   rt_json_int(&j, "triangles", m.g.ntris);
+   rt_json_int(&j, "min_blas_tris", m.g.min_tris);
+   rt_json_int(&j, "max_blas_tris", m.g.max_tris);
+   rt_json_int(&j, "as_bytes", (int64_t)m.as_bytes);
+   rt_json_int(&j, "update_scratch_bytes", (int64_t)m.upd_scr_bytes);
+   rt_json_int(&j, "build_scratch_bytes", (int64_t)m.build_scr_bytes);
+   rt_json_int(&j, "tlas_bytes", (int64_t)m.tlas_bytes);
+   rt_json_end(&j);
+   rt_json_num(&j, "elapsed_s", (rt_now_ns() - t0) / 1e9);
+   rt_result_print(&j);
+   stats_free(&un); stats_free(&tm);
+   asu_free(&m);
+   return 0;
+}
+
+static int run_asupdate(const rt_params *p, const rt_run *r)
+{
+   if (strcmp(r->mode, "queue")) {
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_ASUPDATE, p, r, r->depths[d], "rt.asupdate runs only in mode=queue");
+      return 0;
+   }
+   if (!g_dev.supportsRaytracing) {
+      for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(RT_TEST_ASUPDATE, p, r, r->depths[d], "device lacks ray tracing");
+      return 0;
+   }
+   if (strcmp(p->place, "packed") && strcmp(p->place, "separate")) {
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "place must be packed or separate");
+      return 0;
+   }
+   if (strcmp(p->op, "refit") && strcmp(p->op, "build")) {
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "op must be refit or build");
+      return 0;
+   }
+   if (p->count < 1 || p->count > RT_ASU_MAX_COUNT) {
+      rt_result_fail_depths(RT_TEST_ASUPDATE, p, r, "count must be 1..1024");
+      return 0;
+   }
+   for (uint32_t d = 0; d < r->ndepths; d++)
+      @autoreleasepool {
+         if (asupdate_depth(p, r, r->depths[d])) break;
       }
    return 0;
 }
@@ -1308,7 +1765,9 @@ static int dump_archive(const rt_params *p, const char *prefix)
    for (int i = 0; i < 4; i++) {
       id<MTLBinaryArchive> ar = [g_dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
       MTLComputePipelineDescriptor *cd = [MTLComputePipelineDescriptor new];
-      cd.computeFunction = [g_lib newFunctionWithName:[NSString stringWithUTF8String:kernels[i]]];
+      /* rt_reflect: the timed frames' variant, without the output check */
+      cd.computeFunction = !strcmp(kernels[i], "rt_reflect") ? rt_reflect_fn(NO, &err)
+                                                             : [g_lib newFunctionWithName:[NSString stringWithUTF8String:kernels[i]]];
       if (!ar || ![ar addComputePipelineFunctionsWithDescriptor:cd error:&err]) {
          fprintf(stderr, "archive %s: %s\n", kernels[i], err.localizedDescription.UTF8String);
          rc = 1;
@@ -1361,6 +1820,7 @@ int main(int argc, char **argv)
       fprintf(stderr, "device: %s, stage-boundary counters: %s\n", g_dev.name.UTF8String, g_stage_sampling ? "yes" : "no");
       if (r.dump_archive[0]) return dump_archive(&p, r.dump_archive);
       if (r.test == RT_TEST_SCENE) return run_scene(&p, &r);
+      if (r.test == RT_TEST_ASUPDATE) return run_asupdate(&p, &r);
       return run_micro(&p, &r, r.test);
    }
 }

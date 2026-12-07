@@ -8,6 +8,7 @@
 #
 # When `sudo -n` works, powermetrics samples GPU clocks and thermal state once
 # per second for the whole run (powermetrics.txt in the record).
+# Suite lines run with --verify (via run-suite.sh); GB_VERIFY=0 opts out.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)

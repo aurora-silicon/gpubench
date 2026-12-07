@@ -6,12 +6,15 @@ Each record contains `meta.json` and `results.jsonl`, following [SCHEMA.md](SCHE
 
 - [Neo, macOS 26.6.2 / 25G83](neo/macos/20261023-25G83/): 111 standard configurations and 98 ray-tracing configurations. Two RT pipeline configurations are unsupported by the Metal executor. The power/thermal trace spans the full combined run.
 - [M5 Pro, macOS 27.2 / 26B5086k](m5-pro/macos/20261023-26B5086k/): 82 standard configurations from `core-a`, `core-b`, `multi`, and `feat`. No RT sweep was performed. Privileged power sampling was unavailable; the metadata retains the available thermal state and records that limitation.
+- [M1 Max (MacBook Pro 16-inch 2021, J316c), macOS 27.2 / 26B123](m1-max/macos/20261205-26B123/): 82 standard configurations from `core-a`, `core-b`, `multi`, and `feat` with `--verify`; the Metal executor skips the 20 `multi` rows under verification, so [`-c`](m1-max/macos/20261205-26B123-c/) supplies `multi` without the output check, [`-b`](m1-max/macos/20261205-26B123-b/) repeats the four chunks, and [`-d`](m1-max/macos/20261205-26B123-d/) is the `rt-scene-a` probe (software ray queries; M1 has no RT pipeline). Unprivileged run, no powermetrics trace; Energy Mode Automatic, charger connected.
+- [M4 Max (MacBook Pro 16-inch 2024, 40-core GPU, J616c), macOS 27.2.1 / 26B131](m4-max/macos/20261206-26B131/): 111 standard configurations and 98 ray-tracing configurations with `--verify` (185 ok, 22 skip, 2 fail: the 20 `multi` rows skip under verification, 2 RT pipeline rows are Vulkan-only, and the 2 `rt.scene` `stamps-frame` rows hit Metal command buffer errors on `26B131`); [`-b`](m4-max/macos/20261206-26B131-b/) supplies the 20 `multi` rows without `--verify` (20 ok), and [`-c`](m4-max/macos/20261206-26B131-c/) is the 82-configuration standard reference (`core-a`, `core-b`, `multi`, `feat` with `--verify`: 62 ok, 20 skip) pinned in `tools/performance-gate.py`. Unprivileged runs, no powermetrics trace; Energy Mode Automatic, charger connected.
 
 These are macOS measurements.
 
 ## Linux records
 
 - [Neo, Aurora Fedora Remix 44 / kernel 7.3.0-neo.final, Mesa aurora-wip 81dbbce](neo/linux/20261113-7.3.0-neo.final-81dbbce/): the 18 `rt.scene` chunks of `rt/plan.txt` (61 configurations) at suite `8679dd1`, the Vulkan executor with per-resource frame-start dependencies. Mesa is a private build selected through the ICD environment, not the system Mesa. The metadata replaces the hostname with the device label and the runner's absolute paths with build names; `results.jsonl` is byte-identical to the run's output.
+- [M1 Max (J316c), Aurora Fedora Remix 44 / kernel 7.3.0-53.fc44.aurora, Mesa aurora 932669a](m1-max/linux/20261205-7.3.0-53.fc44.aurora.aarch64-932669a/): the same four chunks with `--verify` (70 ok, 12 `queues` rows skipped: the Vulkan device exposes one queue), balanced power profile, before linux#4509 and linux#4582; [`-b`](m1-max/linux/20261205-7.3.0-53.fc44.aurora.aarch64-932669a-b/) repeats it. Same machine and suite revision as the M1 Max macOS records above.
 
 ## Provenance
 

@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// compute.small_dispatches pre=0 (small_dispatch.glsl).
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define PRE 0
+#include "small_dispatch.glsl"

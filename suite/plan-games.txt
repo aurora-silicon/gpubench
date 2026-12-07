@@ -1,0 +1,26 @@
+# gpubench game-derived plan: workload patterns that game-driven driver fixes exposed, so each win
+# is tracked against Metal and guarded against regressions. Kept out of suite/plan.txt and
+# rt/plan.txt so the full-record gate (tools/performance-gate.py) keeps its reference rows.
+# Run via: tools/run-suite.sh --api vk|mtl --bin <dir> --out <record> --plans suite/plan-games.txt
+# Short windows keep every configuration under 2 s.
+#
+# chunk     lane   test                 arguments
+
+# GTA V Enhanced: per-tile ordered min/max/sum reduction through shared memory (16 x 16 is the game's).
+games-cs    suite  compute.tile_reduce  --depths 1,4 --param tile=16 --param res=native --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.tile_reduce  --depths 1,4 --param tile=16 --param res=1080p --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.tile_reduce  --depths 1,4 --param tile=8 --param res=native --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.tile_reduce  --depths 1,4 --param tile=32 --param res=native --warmup-ms 200 --run-ms 200
+
+# GTA V Enhanced ray tracing: 207 updatable BLAS updated in place every frame, then a TLAS rebuild.
+games-rt    rt     rt.asupdate          --depths 1,2 --param count=207 --param place=packed --param batch=1 --warmup-ms 200 --run-ms 200
+games-rt    rt     rt.asupdate          --depths 1 --param count=207 --param place=packed --param batch=0 --warmup-ms 200 --run-ms 200
+games-rt    rt     rt.asupdate          --depths 1 --param count=207 --param place=separate --param batch=1 --warmup-ms 200 --run-ms 200
+games-rt    rt     rt.asupdate          --depths 1 --param count=64 --param place=packed --param batch=1 --warmup-ms 200 --run-ms 200
+
+# GTA V Enhanced: ~300 small back-to-back skinning dispatches a frame (32-thread workgroups, 1..147 each).
+games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=21 --param pre=128 --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=21 --param pre=0 --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=1 --param pre=128 --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=147 --param pre=128 --warmup-ms 200 --run-ms 200
+games-cs    suite  compute.small_dispatches  --depths 1 --param count=10 --param groups=2048 --param pre=128 --warmup-ms 200 --run-ms 200
