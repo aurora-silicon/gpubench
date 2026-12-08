@@ -73,6 +73,10 @@ GB_SHADER(tile_reduce32_comp)
 GB_SHADER(small_dispatch_p0_comp)
 GB_SHADER(small_dispatch_p32_comp)
 GB_SHADER(small_dispatch_p128_comp)
+/* AAA native-resolution shaders */
+GB_SHADER(dx11_draw_vert)
+GB_SHADER(dx11_draw_frag)
+GB_SHADER(tiny_pass_frag)
 #undef GB_SHADER
 
 #define GB_SPV(n) n, n##_size

@@ -68,7 +68,7 @@ else
   for api in $APIS; do
     case "$api" in
       vk|d3d11|d3d12) record "$api" "$HERE/run-linux.sh" --api "$api" ${PASS[@]+"${PASS[@]}"};;
-      gl) record gl-native env MESA_LOADER_DRIVER_OVERRIDE="${GB_GL_DRIVER:-asahi}" \
+      gl) record gl-native env MESA_LOADER_DRIVER_OVERRIDE="${GB_GL_DRIVER:-aurora}" \
             "$HERE/run-linux.sh" --api gl ${PASS[@]+"${PASS[@]}"};;
       zink) record gl-zink env MESA_LOADER_DRIVER_OVERRIDE=zink \
             "$HERE/run-linux.sh" --api gl ${PASS[@]+"${PASS[@]}"};;

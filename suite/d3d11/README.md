@@ -68,7 +68,7 @@ Mesa/Vulkan ICD:
 
 ```sh
 LD_LIBRARY_PATH=/path/to/dxvk-prefix/lib \
-VK_DRIVER_FILES=/path/to/mesa/share/vulkan/icd.d/asahi_icd.aarch64.json \
+VK_DRIVER_FILES=/path/to/mesa/share/vulkan/icd.d/aurora_icd.aarch64.json \
   build/bin/gpubench-d3d11 --info
 
 LD_LIBRARY_PATH=/path/to/dxvk-prefix/lib \

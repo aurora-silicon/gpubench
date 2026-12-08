@@ -1909,6 +1909,10 @@ const struct gb_test gb_tests[] = {
    {"render.gbuf_pre_gfx", gb_run_render_gbuf_pre_gfx},
    {"compute.tile_reduce", gb_run_compute_tile_reduce},
    {"compute.small_dispatches", gb_run_compute_small_dispatches},
+   /* AAA native-resolution draw/timestamp/tiny-pass benchmarks */
+   {"render.ts_query_passes", gb_run_render_ts_query_passes},
+   {"render.dx11_draws", gb_run_render_dx11_draws},
+   {"render.tiny_passes", gb_run_render_tiny_passes},
    {NULL, NULL},
 };
 
