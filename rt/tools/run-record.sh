@@ -69,7 +69,13 @@ mv "$D/results.jsonl.log" "$D/log.txt" 2>/dev/null
 [ -n "${PM:-}" ] && sudo -n kill "$PM" 2>/dev/null
 S1=$(state)
 CHUNKS=$(grep -v '^[[:space:]]*#' "$PLAN" | awk 'NF >= 3 && $2 == "rt" { print $1 }' | uniq | grep -E "$RE" | awk 'BEGIN { ORS = "" } { if (NR > 1) print ","; print "\"" $1 "\"" }')
-ENVJ=$(env | grep -E '^(VK_DRIVER_FILES|VK_ICD_FILENAMES|MESA_|HK_|AGX_|ASAHI_)' | sed -e 's/"/\\"/g' -e 's/^\([^=]*\)=\(.*\)$/"\1":"\2"/' | awk 'BEGIN { ORS = "" } { if (NR > 1) print ","; print }')
+if command -v python3 >/dev/null 2>&1; then
+   ENVJ=$(python3 -c 'import json,os,re; p=re.compile(r"^(VK_DRIVER_FILES|VK_ICD_FILENAMES|MESA_|AURORA_|BOREALIS_|HK_|AGX_|ASAHI_)"); print(json.dumps({k:v for k,v in sorted(os.environ.items()) if p.match(k)}, separators=(",",":"))[1:-1])')
+elif command -v perl >/dev/null 2>&1; then
+   ENVJ=$(perl -e 'my @out; for my $k (sort keys %ENV) { next unless $k =~ /^(VK_DRIVER_FILES|VK_ICD_FILENAMES|MESA_|AURORA_|BOREALIS_|HK_|AGX_|ASAHI_)/; my $v = $ENV{$k}; $v =~ s/\\/\\\\/g; $v =~ s/"/\\"/g; $v =~ s/\x08/\\b/g; $v =~ s/\x0c/\\f/g; $v =~ s/\n/\\n/g; $v =~ s/\r/\\r/g; $v =~ s/\t/\\t/g; $v =~ s/([\x00-\x1f])/sprintf("\\u%04x", ord($1))/ge; push @out, qq("$k":"$v"); } print join(",", @out);')
+else
+   ENVJ=""
+fi
 if [ "$OS" = macos ]; then
    KMOD=null; HEALTH=null; FW=null
 else

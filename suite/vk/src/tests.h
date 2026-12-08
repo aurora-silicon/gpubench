@@ -52,3 +52,7 @@ int gb_run_render_aliased_heap_pipeline(const struct gb_opts *o);
 int gb_run_render_gbuf_pre_gfx(const struct gb_opts *o);
 int gb_run_compute_tile_reduce(const struct gb_opts *o);
 int gb_run_compute_small_dispatches(const struct gb_opts *o);
+/* AAA native-resolution draw/timestamp/tiny-pass benchmarks (tests_aaa_native.c). */
+int gb_run_render_ts_query_passes(const struct gb_opts *o);
+int gb_run_render_dx11_draws(const struct gb_opts *o);
+int gb_run_render_tiny_passes(const struct gb_opts *o);
