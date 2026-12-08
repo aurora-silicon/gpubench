@@ -1,0 +1,122 @@
+{
+ "schema": "gpubench-record/1",
+ "device": "m1-max",
+ "os": "linux",
+ "os_version": "Aurora Fedora Remix 44",
+ "os_build": null,
+ "kernel": "7.3.0-57.fc44.aurora.aarch64",
+ "kernel_module": {
+  "name": "aurora",
+  "build_id": "d759b5627194e0587db88db54f1c83b04a83c5f1",
+  "srcversion": null,
+  "params": {
+   "g17_mesh_tvb_floor": "1",
+   "g18_app_a731": "0",
+   "g18_app_d514": "4294967295",
+   "g18_app_d62a": "1",
+   "g18_app_pool_test": "0",
+   "g18_app_preempt_mode": "1",
+   "g18_app_prepare_test": "0",
+   "g18_app_sma_pair": "393232",
+   "g18_app_sma_units": "0",
+   "g18_msaa4_fragment_word": "851977",
+   "m3_compute_batch_override": "0",
+   "m3_consistent_perf": "0",
+   "m3_mixed_batch": "0",
+   "m3_pipeline_depth": "0",
+   "m3_render_batch_budget_us": "18446744073709551615",
+   "m3_render_batch_override": "0",
+   "m3_render_internal_timestamps": "1",
+   "m3_render_stamp_coalesce": "0",
+   "m3_retire_mmio": "18446744073709551615"
+  }
+ },
+ "driver": {
+  "schema": "gpubench-info/1",
+  "api": "vulkan",
+  "device_name": "Apple M1 Max (G13C C0)",
+  "driver_name": "Borealis",
+  "driver_info": "Mesa 26.3.0-devel (git-73256d5c5e), Borealis, derived from Honeykrisp",
+  "api_version": "1.4.363",
+  "driver_version": "0x6802063",
+  "vendor_id": "0x10005",
+  "device_id": "0x6001",
+  "timestamp_period_ns": 1,
+  "queue_count": 1,
+  "device_local_heap_bytes": 16540237824
+ },
+ "mesa_sha": "73256d5",
+ "gpu": {
+  "name": "Apple M1 Max (G13C C0)"
+ },
+ "firmware": "480~10483__2026-10-07-21:",
+ "date_utc": "2026-12-08T12:15:57Z",
+ "host": "m1-max",
+ "suite_sha": "ccd294c",
+ "runner": {
+  "plans": "suite/plan.txt rt/plan.txt",
+  "chunks": "core-a,core-b,multi,feat",
+  "env": {
+   "GB_VERIFY": "1"
+  },
+  "duration_s": 185
+ },
+ "state_before": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 28200,
+   "thermal_zone1:cpu-e0-thermal": 61682,
+   "thermal_zone10:cpu-p13-thermal": 64888,
+   "thermal_zone11:cpu-p14-thermal": 66866,
+   "thermal_zone2:cpu-p00-thermal": 64498,
+   "thermal_zone3:cpu-p01-thermal": 62666,
+   "thermal_zone4:cpu-p02-thermal": 56782,
+   "thermal_zone5:cpu-p03-thermal": 63451,
+   "thermal_zone6:cpu-p04-thermal": 66488,
+   "thermal_zone7:cpu-p10-thermal": 60715,
+   "thermal_zone8:cpu-p11-thermal": 62222,
+   "thermal_zone9:cpu-p12-thermal": 58487
+  },
+  "cpufreq_khz": {
+   "policy0": 2064000,
+   "policy2": 2448000,
+   "policy6": 2208000
+  },
+  "devfreq": {},
+  "loadavg": "1.87 1.65 0.84 3/1385 10938"
+ },
+ "state_after": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 28500,
+   "thermal_zone1:cpu-e0-thermal": 75526,
+   "thermal_zone10:cpu-p13-thermal": 69341,
+   "thermal_zone11:cpu-p14-thermal": 69366,
+   "thermal_zone2:cpu-p00-thermal": 68279,
+   "thermal_zone3:cpu-p01-thermal": 67572,
+   "thermal_zone4:cpu-p02-thermal": 66454,
+   "thermal_zone5:cpu-p03-thermal": 66794,
+   "thermal_zone6:cpu-p04-thermal": 67832,
+   "thermal_zone7:cpu-p10-thermal": 68153,
+   "thermal_zone8:cpu-p11-thermal": 66316,
+   "thermal_zone9:cpu-p12-thermal": 68722
+  },
+  "cpufreq_khz": {
+   "policy0": 600000,
+   "policy2": 1056000,
+   "policy6": 600000
+  },
+  "devfreq": {},
+  "loadavg": "2.24 1.97 1.12 1/1383 13352"
+ },
+ "health": {
+  "gpu_log_lines": "Dec 08 13:18:38 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: PPipeDCP_H13P.cpp:10395: virtual IOMFBStatus IOMFB::UPPipeDCP_H13P::ready_for_run_mode_change(IOMFB::AppleRegisterStream *): initiating deferred run mod\nDec 08 13:18:38 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: UPTSQManager.cpp:150: IOMFBStatus IOMFB::UPTSQManager::power_down_M3(IOMFB::AppleRegisterStream *, UPTSQManager::ModeChangeWaiter *): request mode ch\nDec 08 13:18:38 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: UPTSQManager.cpp:162: IOMFBStatus IOMFB::UPTSQManager::power_down_M3(IOMFB::AppleRegisterStream *, UPTSQManager::ModeChangeWaiter *): disabling M3\nDec 08 13:18:39 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: PPipeDCP_H13P.cpp:10395: virtual IOMFBStatus IOMFB::UPPipeDCP_H13P::ready_for_run_mode_change(IOMFB::AppleRegisterStream *): initiating deferred run mod\nDec 08 13:18:48 m1-max kernel: apple-dcp 289c00000.dcp: set_digital_out_mode timed out\nDec 08 13:18:52 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: PPipeDCP_H13P.cpp:10395: virtual IOMFBStatus IOMFB::UPPipeDCP_H13P::ready_for_run_mode_change(IOMFB::AppleRegisterStream *): initiating deferred run mod\nDec 08 13:18:52 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: UPTSQManager.cpp:150: IOMFBStatus IOMFB::UPTSQManager::power_down_M3(IOMFB::AppleRegisterStream *, UPTSQManager::ModeChangeWaiter *): request mode ch\nDec 08 13:18:52 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: UPTSQManager.cpp:162: IOMFBStatus IOMFB::UPTSQManager::power_down_M3(IOMFB::AppleRegisterStream *, UPTSQManager::ModeChangeWaiter *): disabling M3\nDec 08 13:18:53 m1-max kernel: apple-dcp 28cc00000.dcp: RTKit: syslog message: PPipeDCP_H13P.cpp:10395: virtual IOMFBStatus IOMFB::UPPipeDCP_H13P::ready_for_run_mode_change(IOMFB::AppleRegisterStream *): initiating deferred run mod",
+  "gpu_other_lines": "    241 m1-max kernel: apple-dcp 28ccN.dcp: AFK[ep:27]: expected announce but got 0xc0 on channel 9\n     27 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after N ms held, valid floor 0 published\n     10 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=100% gpu=0%) word 0xN DVFS-STATE before 0xN\n      5 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=104% gpu=0%) word 0xN DVFS-STATE before 0xN\n      4 m1-max kernel: apple-dcp 28ccN.dcp: RTKit: syslog message: PPipeDCP_H13P.cpp:N: Dual pipe disabled offset 0\n      4 m1-max kernel: apple-dcp 289cN.dcp: AFK[ep:27]: expected announce but got 0xc0 on channel 17\n      3 m1-max kernel: dcp-dp-audio 39bN.audio-controller: snd_hwparams_to_dma_slave_config: 0\n      3 m1-max kernel: dcp-dp-audio 39bN.audio-controller: dmaengine_slave_config: 0\n      3 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 526 ms held, valid floor 0 published\n      3 m1-max kernel: apple-dcp 28ccN.dcp: set_digital_out_mode finished:N\n      3 m1-max kernel: apple-dcp 28ccN.dcp: set_digital_out_mode() color mode depth:8 format:0 colorimetry:16 eotf:0 range:0 vrr:0\n      2 m1-max kernel: apple-sio 39bcN.sio: RTKit: Initializing (protocol version 12)\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 903 ms held, valid floor 0 published\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 655 ms held, valid floor 0 published\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=124% gpu=0%) word 0xN DVFS-STATE before 0xN\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=112% gpu=0%) word 0xN DVFS-STATE before 0xN\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=108% gpu=0%) word 0xN DVFS-STATE before 0xN\n      2 m1-max kernel: apple-dcp 28ccN.dcp: set_digital_out_mode(color:80 timing:76) \"NxN\": 165 N N N N N N N N N 0x48 0x0\n      2 m1-max kernel: apple-dcp 28ccN.dcp: RTKit: syslog message: UPTSQManager.cpp:133: IOMFB: clearing M3 reset\n      2 m1-max kernel: apple-dcp 28ccN.dcp: RTKit: syslog message: UPTSQManager.cpp:105: IOMFB: switch to normal mode succeeded",
+  "desktop_alive": null,
+  "stopped": "after chunk feat"
+ },
+ "notes": "J316c M1 Max; power profile balanced; post-fix run 1: kernel 7.3.0-57 (pin 84734bd, linux#4509 #4582 #4602 #4913), Mesa 26.3.0-42 (aurora-wip 73256d5c5, mesa#1714); displays: eDP + two 2560x1440@165 on a WD22TB4 dock",
+ "publication": {
+  "host_label_normalized": true,
+  "measurements_unchanged": true,
+  "note": "host and the hostname inside health.gpu_log_lines and health.gpu_other_lines replaced by the device label; the gpu_log_lines are display controller (apple-dcp) firmware syslog messages that matched the runner filter through the hostname, not GPU driver output"
+ }
+}

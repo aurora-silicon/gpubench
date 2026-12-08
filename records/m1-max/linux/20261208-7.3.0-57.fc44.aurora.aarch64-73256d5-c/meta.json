@@ -1,0 +1,122 @@
+{
+ "schema": "gpubench-record/1",
+ "device": "m1-max",
+ "os": "linux",
+ "os_version": "Aurora Fedora Remix 44",
+ "os_build": null,
+ "kernel": "7.3.0-57.fc44.aurora.aarch64",
+ "kernel_module": {
+  "name": "aurora",
+  "build_id": "d759b5627194e0587db88db54f1c83b04a83c5f1",
+  "srcversion": null,
+  "params": {
+   "g17_mesh_tvb_floor": "1",
+   "g18_app_a731": "0",
+   "g18_app_d514": "4294967295",
+   "g18_app_d62a": "1",
+   "g18_app_pool_test": "0",
+   "g18_app_preempt_mode": "1",
+   "g18_app_prepare_test": "0",
+   "g18_app_sma_pair": "393232",
+   "g18_app_sma_units": "0",
+   "g18_msaa4_fragment_word": "851977",
+   "m3_compute_batch_override": "0",
+   "m3_consistent_perf": "0",
+   "m3_mixed_batch": "0",
+   "m3_pipeline_depth": "0",
+   "m3_render_batch_budget_us": "18446744073709551615",
+   "m3_render_batch_override": "0",
+   "m3_render_internal_timestamps": "1",
+   "m3_render_stamp_coalesce": "0",
+   "m3_retire_mmio": "18446744073709551615"
+  }
+ },
+ "driver": {
+  "schema": "gpubench-info/1",
+  "api": "vulkan",
+  "device_name": "Apple M1 Max (G13C C0)",
+  "driver_name": "Borealis",
+  "driver_info": "Mesa 26.3.0-devel (git-73256d5c5e), Borealis, derived from Honeykrisp",
+  "api_version": "1.4.363",
+  "driver_version": "0x6802063",
+  "vendor_id": "0x10005",
+  "device_id": "0x6001",
+  "timestamp_period_ns": 1,
+  "queue_count": 1,
+  "device_local_heap_bytes": 16540237824
+ },
+ "mesa_sha": "73256d5",
+ "gpu": {
+  "name": "Apple M1 Max (G13C C0)"
+ },
+ "firmware": "480~10483__2026-10-07-21:",
+ "date_utc": "2026-12-08T12:42:15Z",
+ "host": "m1-max",
+ "suite_sha": "ccd294c",
+ "runner": {
+  "plans": "suite/plan.txt rt/plan.txt",
+  "chunks": "core-a,core-b,multi,feat",
+  "env": {
+   "GB_VERIFY": "1"
+  },
+  "duration_s": 186
+ },
+ "state_before": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 30300,
+   "thermal_zone1:cpu-e0-thermal": 67541,
+   "thermal_zone10:cpu-p13-thermal": 60857,
+   "thermal_zone11:cpu-p14-thermal": 61335,
+   "thermal_zone2:cpu-p00-thermal": 61201,
+   "thermal_zone3:cpu-p01-thermal": 59572,
+   "thermal_zone4:cpu-p02-thermal": 60001,
+   "thermal_zone5:cpu-p03-thermal": 59435,
+   "thermal_zone6:cpu-p04-thermal": 60473,
+   "thermal_zone7:cpu-p10-thermal": 59809,
+   "thermal_zone8:cpu-p11-thermal": 59175,
+   "thermal_zone9:cpu-p12-thermal": 61191
+  },
+  "cpufreq_khz": {
+   "policy0": 1332000,
+   "policy2": 1296000,
+   "policy6": 828000
+  },
+  "devfreq": {},
+  "loadavg": "0.88 1.78 2.13 2/1245 24717"
+ },
+ "state_after": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 30600,
+   "thermal_zone1:cpu-e0-thermal": 71354,
+   "thermal_zone10:cpu-p13-thermal": 64122,
+   "thermal_zone11:cpu-p14-thermal": 64507,
+   "thermal_zone2:cpu-p00-thermal": 64638,
+   "thermal_zone3:cpu-p01-thermal": 62697,
+   "thermal_zone4:cpu-p02-thermal": 62657,
+   "thermal_zone5:cpu-p03-thermal": 63060,
+   "thermal_zone6:cpu-p04-thermal": 63942,
+   "thermal_zone7:cpu-p10-thermal": 63028,
+   "thermal_zone8:cpu-p11-thermal": 63362,
+   "thermal_zone9:cpu-p12-thermal": 64362
+  },
+  "cpufreq_khz": {
+   "policy0": 600000,
+   "policy2": 600000,
+   "policy6": 600000
+  },
+  "devfreq": {},
+  "loadavg": "1.01 1.51 1.96 1/1247 26724"
+ },
+ "health": {
+  "gpu_log_lines": "Dec 08 13:44:46 m1-max kernel: apple-dcp 38bc00000.dcp: RTKit: syslog message: PPipeDCP_H13P.cpp:10395: virtual IOMFBStatus IOMFB::UPPipeDCP_H13P::ready_for_run_mode_change(IOMFB::AppleRegisterStream *): initiating deferred run mod\nDec 08 13:44:46 m1-max kernel: apple-dcp 38bc00000.dcp: RTKit: syslog message: UPTSQManager.cpp:150: IOMFBStatus IOMFB::UPTSQManager::power_down_M3(IOMFB::AppleRegisterStream *, UPTSQManager::ModeChangeWaiter *): request mode ch\nDec 08 13:44:46 m1-max kernel: apple-dcp 38bc00000.dcp: RTKit: syslog message: UPTSQManager.cpp:162: IOMFBStatus IOMFB::UPTSQManager::power_down_M3(IOMFB::AppleRegisterStream *, UPTSQManager::ModeChangeWaiter *): disabling M3",
+  "gpu_other_lines": "     26 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after N ms held, valid floor 0 published\n      6 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=100% gpu=0%) word 0xN DVFS-STATE before 0xN\n      3 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 930 ms held, valid floor 0 published\n      3 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 900 ms held, valid floor 0 published\n      3 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 899 ms held, valid floor 0 published\n      3 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 526 ms held, valid floor 0 published\n      3 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=107% gpu=0%) word 0xN DVFS-STATE before 0xN\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 993 ms held, valid floor 0 published\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 898 ms held, valid floor 0 published\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 558 ms held, valid floor 0 published\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 509 ms held, valid floor 0 published\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=87% sum=87% gpu=0%) word 0xN DVFS-STATE before 0xN\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=81% sum=81% gpu=0%) word 0xN DVFS-STATE before 0xN\n      2 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor raise (cpu cpu=100% sum=104% gpu=0%) word 0xN DVFS-STATE before 0xN\n      1 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 961 ms held, valid floor 0 published\n      1 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 937 ms held, valid floor 0 published\n      1 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 933 ms held, valid floor 0 published\n      1 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 932 ms held, valid floor 0 published\n      1 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 931 ms held, valid floor 0 published\n      1 m1-max kernel: apple-pmp-report 28e3cN.pmp_report: memory floor release (idle) after 874 ms held, valid floor 0 published",
+  "desktop_alive": null,
+  "stopped": "after chunk feat"
+ },
+ "notes": "J316c M1 Max; power profile balanced; charger connected; post-fix run 3: kernel 7.3.0-57 (pin 84734bd, linux#4509 #4582 #4602 #4913), Mesa 26.3.0-42 (aurora-wip 73256d5c5, mesa#1714); displays connected at start: card1-eDP-1 3456x2234 (internal panel only); desktop session locked, lock screen shown until the panel was powered off (DPMS) during the feat chunk; ",
+ "publication": {
+  "host_label_normalized": true,
+  "measurements_unchanged": true,
+  "note": "host and the hostname inside health.gpu_log_lines and health.gpu_other_lines replaced by the device label; the gpu_log_lines are display controller (apple-dcp) firmware syslog messages that matched the runner filter through the hostname, not GPU driver output"
+ }
+}
