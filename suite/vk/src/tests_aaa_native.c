@@ -183,8 +183,9 @@ ts_passes_record(void *p, VkCommandBuffer cb, uint64_t k)
    const float clear[4] = {0.05f, 0.1f, 0.15f, 1.0f};
    for (uint32_t i = 0; i < st->passes; i++) {
       if (st->shape == TS_SHAPE_DXVK && i > 0 && (i % 4u) == 0) {
-         aaa_mem_barrier(cb, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+         aaa_mem_barrier(cb, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
          vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, st->comp.pipe);
@@ -206,6 +207,11 @@ ts_passes_record(void *p, VkCommandBuffer cb, uint64_t k)
       if (st->mode != TS_MODE_NONE && i == 0)
          vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, st->qp, q++);
 
+      if (i > 0)
+         aaa_mem_barrier(cb, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
       aaa_begin_color_pass(cb, &st->rt, i == 0 ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
                            i == 0 ? clear : NULL);
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, st->gfx.pipe);
@@ -223,6 +229,8 @@ ts_passes_record(void *p, VkCommandBuffer cb, uint64_t k)
 
    st->queries_written = q;
    if (st->mode == TS_MODE_TS_COPY && q > 0) {
+      aaa_mem_barrier(cb, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
       vkCmdCopyQueryPoolResults(cb, st->qp, 0, q, st->ts_buf.buf, 0, sizeof(uint64_t),
                                 VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
    }
@@ -279,6 +287,7 @@ static const char *const ts_passes_params[] = {"passes", "mode", "shape", "res",
 static const struct gb_stream_test t_render_ts_query_passes = {
    .name = "render.ts_query_passes", .known_params = ts_passes_params,
    .default_depths = {1, 2}, .ndefault = 2,
+   .per_queue_state = true,
    .setup = ts_passes_setup, .teardown = ts_passes_teardown, .record = ts_passes_record,
    .derive = ts_passes_derive, .check = ts_passes_check,
 };
@@ -750,6 +759,7 @@ static const char *const dx11_draws_params[] = {"draws", "progs", "bind", "targe
 static const struct gb_stream_test t_render_dx11_draws = {
    .name = "render.dx11_draws", .known_params = dx11_draws_params,
    .default_depths = {1, 2}, .ndefault = 2,
+   .per_queue_state = true,
    .setup = dx11_draws_setup, .teardown = dx11_draws_teardown, .record = dx11_draws_record,
    .derive = dx11_draws_derive, .check = dx11_draws_check,
 };
@@ -1045,6 +1055,7 @@ static const char *const tiny_passes_params[] = {"base", "fmt", "passes", NULL};
 static const struct gb_stream_test t_render_tiny_passes = {
    .name = "render.tiny_passes", .known_params = tiny_passes_params,
    .default_depths = {1, 4}, .ndefault = 2,
+   .per_queue_state = true,
    .setup = tiny_passes_setup, .teardown = tiny_passes_teardown, .record = tiny_passes_record,
    .derive = tiny_passes_derive, .check = tiny_passes_check,
 };
