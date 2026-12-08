@@ -1483,17 +1483,22 @@ gb_run_stream_test(const struct gb_opts *o, const struct gb_stream_test *t)
       gb_vk_destroy(&vk);
       return 0;
    }
-   /* With --verify, each queue gets its own state, so every output has a
-    * single, ordered writer whose result can be checked. */
+   /* Each checked output has one writer. Some workloads also have
+    * mutable attachments or queries that cannot be shared without checks. */
+   bool separate_states = o->verify || t->per_queue_state;
    void **states = calloc(vk.nqueues, sizeof(*states));
    int nstates = 1;
    states[0] = st;
-   if (o->verify && o->mode == GB_MODE_QUEUES && !t->single_queue) {
+   if (separate_states && o->mode == GB_MODE_QUEUES && !t->single_queue) {
+      VkQueue first_queue = vk.queues[0];
       for (; nstates < vk.nqueues; nstates++) {
+         /* Run setup uploads and transitions on the queue that will use them. */
+         vk.queues[0] = vk.queues[nstates];
          states[nstates] = t->setup(&vk, o, err, sizeof(err));
          if (!states[nstates])
             gb_die("setup for queue %d failed: %s", nstates, err);
       }
+      vk.queues[0] = first_queue;
    }
    bool first = t->report_first;
    const bool do_timed = o->timestamps && !t->no_timed;
@@ -1515,13 +1520,11 @@ gb_run_stream_test(const struct gb_opts *o, const struct gb_stream_test *t)
       }
       int streams = multi ? n : 1;
       struct gb_stream *ss = calloc(streams, sizeof(*ss));
-      /* With --verify, each queue's stream uses its own state (n <= nstates here). */
-      void **verify_states = multi ? states : &st;
       for (int i = 0; i < streams; i++) {
-         void *stream_state = o->verify ? verify_states[i] : st;
+         void *stream_state = separate_states ? states[i] : st;
          gb_stream_init(&ss[i], &vk, i, multi ? 1 : n, t->record, t->done, stream_state);
          ss[i].record_output = t->record_output;
-         ss[i].first_output = o->verify ? 0 : i; /* --verify: outputs of the stream's own state */
+         ss[i].first_output = separate_states ? 0 : i;
       }
       if (!multi && first) {
          first_us = gb_stream_once(ss);
@@ -1531,10 +1534,10 @@ gb_run_stream_test(const struct gb_opts *o, const struct gb_stream_test *t)
       for (int ix = 0; gb_run_step(o, do_timed, t->reset_outputs != NULL, ix, &step); ix++) {
          struct gb_pass p;
          if (o->verify)
-            verify_poison(&vk, t, verify_states, streams);
+            verify_poison(&vk, t, states, streams);
          run_step(t, ss, streams, &step, 0, &p);
          if (o->verify && !p.failed)
-            verify_check(&vk, t, verify_states, streams, &chk);
+            verify_check(&vk, t, states, streams, &chk);
          gb_collect_step(step.timed ? &ti : &u, &p, &step);
          if (u.failed || ti.failed) break;
       }
@@ -1542,8 +1545,12 @@ gb_run_stream_test(const struct gb_opts *o, const struct gb_stream_test *t)
       free(ss);
       gb_merge_check(&chk, &u.check);
       gb_merge_check(&chk, &ti.check);
-      if (t->check && !o->verify && !u.failed && !ti.failed)
-         t->check(&vk, st, &chk);
+      if (t->check && !o->verify && !u.failed && !ti.failed) {
+         if (t->per_queue_state && streams > 1)
+            verify_check(&vk, t, states, streams, &chk);
+         else
+            t->check(&vk, st, &chk);
+      }
       finish_result(o, t, o->mode, n, &u, do_timed ? &ti : NULL, first_us, n, &chk);
       gb_pass_free(&u);
       gb_pass_free(&ti);
