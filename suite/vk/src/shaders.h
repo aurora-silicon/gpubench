@@ -76,6 +76,17 @@ GB_SHADER(small_dispatch_p128_comp)
 GB_SHADER(dx11_draw_vert)
 GB_SHADER(dx11_draw_frag)
 GB_SHADER(tiny_pass_frag)
+/* Cyberpunk 2077 representative shaders */
+GB_SHADER(cp_fog_comp)
+GB_SHADER(cp_light_classify_comp)
+GB_SHADER(cp_light_comp)
+GB_SHADER(cp_gbuf_vert)
+GB_SHADER(cp_gbuf_frag)
+GB_SHADER(cp_depth_vert)
+GB_SHADER(cp_disjoint_uab_frag)
+GB_SHADER(cp_disjoint_cdm_comp)
+GB_SHADER(cp_disjoint_cdm_frag)
+GB_SHADER(cp_desc_churn_comp)
 #undef GB_SHADER
 
 #define GB_SPV(n) n, n##_size
