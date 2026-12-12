@@ -1810,6 +1810,8 @@ dlight_record(void *p, VkCommandBuffer cb, uint64_t k)
    struct { int32_t w, h, max_lights, shadow_dim; } pc = {
       (int32_t)st->w, (int32_t)st->h, (int32_t)st->in.max_lights, (int32_t)st->in.shadow_dim,
    };
+   /* In-flight submissions on this queue reuse the same output buffer. */
+   compute_barrier_w3(cb);
    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, st->p.pipe);
    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, st->p.layout, 0, 1, &st->p.set, 0, NULL);
    vkCmdPushConstants(cb, st->p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
