@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Run every Metal suite case once at depth 1 with --verify.
 
+Also exercise overlapping command buffers with render.heavy at depth 16.
 Fails when a case crashes, fails to build its shaders, or reports a failed
 output check. A case the runner's GPU cannot run may skip."""
 import json
@@ -17,7 +18,8 @@ if not verify:
     print("this executor has no --verify; running without output checks")
 bad = []
 for test in tests:
-    cmd = [exe, "--test", test, *verify, "--depths", "1", "--runs", "1", "--run-ms", "500", "--warmup-ms", "100"]
+    depths = "1,16" if test == "render.heavy" else "1"
+    cmd = [exe, "--test", test, *verify, "--depths", depths, "--runs", "1", "--run-ms", "500", "--warmup-ms", "100"]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     rows = []
     for line in p.stdout.splitlines():
@@ -28,6 +30,10 @@ for test in tests:
     for r in rows:
         check = r.get("check") or {}
         print(f"{test} {r.get('params')} {r.get('status')} check={check} {r.get('reason', '')}")
+        if test == "render.heavy" and r.get("status") == "ok":
+            times = {k: r["metrics"][k]["median"] for k in ("gpu_us", "gpu_gap_us", "us_per_submit_timed")
+                     if k in r["metrics"]}
+            print(f"  depth={r['depth']} {times}")
         if check.get("valid") is False:
             bad.append(f"{test}: output check failed")
         elif r.get("status") == "fail":
