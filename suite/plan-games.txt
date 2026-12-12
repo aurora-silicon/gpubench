@@ -24,3 +24,29 @@ games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --para
 games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=1 --param pre=128 --warmup-ms 200 --run-ms 200
 games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=147 --param pre=128 --warmup-ms 200 --run-ms 200
 games-cs    suite  compute.small_dispatches  --depths 1 --param count=10 --param groups=2048 --param pre=128 --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077: volumetric fog froxel compute (80x50x24 full & 40x25x12 half, 4x4x4 workgroups).
+games-cp2077-cs   suite  compute.volumetric_fog       --depths 1,4 --param grid=half --param lights=12 --warmup-ms 200 --run-ms 200
+games-cp2077-cs   suite  compute.volumetric_fog       --depths 1,4 --param grid=full --param lights=12 --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077: 8x8 tiled lighting & 3-ray Hi-Z depth march (direct & pure-SSBO chained).
+games-cp2077-cs   suite  compute.tiled_lighting       --depths 1,4 --param res=t2 --param steps=16 --param mode=direct --warmup-ms 200 --run-ms 200
+games-cp2077-cs   suite  compute.tiled_lighting       --depths 1,4 --param res=t2 --param steps=16 --param mode=chained --warmup-ms 200 --run-ms 200
+games-cp2077-cs   suite  compute.tiled_lighting       --depths 1,4 --param res=t2 --param steps=32 --param mode=direct --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077: 4-MRT + D32F opaque PBR G-buffer (2D textureGrad, cross-branch hoist, 1 vs 6 vs 12 passes).
+games-cp2077-gfx  suite  render.gbuf_opaque           --depths 1,2 --param res=t2 --param passes=1 --param draws=240 --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.gbuf_opaque           --depths 1,2 --param res=t2 --param passes=6 --param draws=240 --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.gbuf_opaque           --depths 1,2 --param res=t2 --param passes=12 --param draws=240 --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077: tracked compressed depth clear followed by full-area depth-only LOAD_OP_LOAD passes.
+games-cp2077-gfx  suite  render.depth_clear_load      --depths 1,2 --param fmt=d32f --param res=2048 --param mode=same_cb --param passes=6 --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.depth_clear_load      --depths 1,2 --param fmt=d32f --param res=2048 --param mode=multi_cb --param passes=6 --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.depth_clear_load      --depths 1,2 --param fmt=d32f --param res=2048 --param mode=clear_op --param passes=6 --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.depth_clear_load      --depths 1,2 --param fmt=d16 --param res=2048 --param mode=same_cb --param passes=6 --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.depth_clear_load      --depths 1,2 --param fmt=d32f --param res=t2 --param mode=same_cb --param passes=6 --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077: 24x 256x128 disjoint color passes with COLOR_ATTACHMENT barriers, UAB heap & CDM-feed USC check.
+games-cp2077-gfx  suite  render.disjoint_att_barriers --depths 1,4 --param kind=disjoint --param passes=24 --param res=small --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.disjoint_att_barriers --depths 1,4 --param kind=disjoint_uab --param passes=24 --param res=small --warmup-ms 200 --run-ms 200
+games-cp2077-gfx  suite  render.disjoint_att_barriers --depths 1,4 --param kind=cdm_feed --param passes=24 --param res=small --warmup-ms 200 --run-ms 200

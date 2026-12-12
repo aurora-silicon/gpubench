@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// compute.tiled_lighting: 8x8 screen-space tiled lighting & 3-ray Hi-Z depth march.
+// Matches Cyberpunk 2077's heavy lighting compute pair: 4 single-channel (.x) depth
+// texture samples per march iteration with high live-register pressure across the loop,
+// G-buffer normal/albedo reads, tiled light accumulation, and RGBA16F HDR output.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depth_tex;
+layout(set = 0, binding = 1) uniform sampler2D gbuf_norm;
+layout(set = 0, binding = 2) uniform sampler2D gbuf_albedo;
+layout(set = 0, binding = 3) readonly buffer TileMasks { uint mask[]; } tile_masks;
+layout(set = 0, binding = 4) readonly buffer LightData { vec4 data[]; } lights_buf;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D dst_hdr;
+
+layout(push_constant) uniform LightPC {
+   uint w;
+   uint h;
+   uint steps;
+   uint seed;
+} pc;
+
+void main()
+{
+   uvec2 gid = gl_GlobalInvocationID.xy;
+   if (gid.x >= pc.w || gid.y >= pc.h)
+      return;
+
+   uint tx = (pc.w + 7u) >> 3u;
+   uint tile_id = (gid.y >> 3u) * tx + (gid.x >> 3u);
+   uint packed_mask = tile_masks.mask[tile_id];
+   uint tag = (packed_mask & 0xff000000u) >> 24u;
+   uint lmask = packed_mask & 0x0000ffffu;
+
+   vec2 g_uv = vec2((float(gid.x & 255u) + 0.5) * (1.0 / 256.0),
+                    (float(gid.y & 255u) + 0.5) * (1.0 / 256.0));
+   vec4 gn = textureLod(gbuf_norm, g_uv, 0.0);
+   vec3 alb = textureLod(gbuf_albedo, g_uv, 0.0).rgb;
+   float center_d = textureLod(depth_tex, g_uv, 0.0).x;
+
+   vec3 N = normalize(gn.rgb * 2.0 - vec3(1.0));
+   float rough = clamp(gn.a, 0.0625, 1.0);
+   vec2 pix_uv = vec2((float(gid.x) + 0.5) / float(pc.w), (float(gid.y) + 0.5) / float(pc.h));
+
+   /* Three simultaneous screen-space ray probes kept live across the march loop. */
+   vec2 r0 = vec2(float(gid.x & 255u), float(gid.y & 255u));
+   vec2 r1 = r0 + vec2(3.0, 1.0);
+   vec2 r2 = r0 + vec2(1.0, 5.0);
+   vec2 dir0 = vec2(1.0 + N.x * 2.0, 1.0 - N.y * 2.0);
+   vec2 dir1 = vec2(-1.0 + N.y * 2.0, 2.0 + N.x);
+   vec2 dir2 = vec2(2.0 - N.x, -1.0 + N.z * 2.0);
+   float hit0 = 0.0;
+   float hit1 = 0.0;
+   float hit2 = 0.0;
+   float occ = 0.0;
+   float refl = 0.0;
+
+   for (uint s = 0u; s < pc.steps; s++) {
+      r0 += dir0;
+      r1 += dir1;
+      r2 += dir2;
+      vec2 r3 = r0 + r1 * 0.5;
+
+      /* Four 1-channel (.x) depth texture fetches per step (compact dest target). */
+      uint x0 = uint(int(floor(r0.x)) & 255);
+      uint y0 = uint(int(floor(r0.y)) & 255);
+      uint x1 = uint(int(floor(r1.x)) & 255);
+      uint y1 = uint(int(floor(r1.y)) & 255);
+      uint x2 = uint(int(floor(r2.x)) & 255);
+      uint y2 = uint(int(floor(r2.y)) & 255);
+      uint x3 = uint(int(floor(r3.x)) & 255);
+      uint y3 = uint(int(floor(r3.y)) & 255);
+
+      float d0 = textureLod(depth_tex, vec2((float(x0) + 0.5) * (1.0 / 256.0), (float(y0) + 0.5) * (1.0 / 256.0)), 0.0).x;
+      float d1 = textureLod(depth_tex, vec2((float(x1) + 0.5) * (1.0 / 256.0), (float(y1) + 0.5) * (1.0 / 256.0)), 0.0).x;
+      float d2 = textureLod(depth_tex, vec2((float(x2) + 0.5) * (1.0 / 256.0), (float(y2) + 0.5) * (1.0 / 256.0)), 0.0).x;
+      float d3 = textureLod(depth_tex, vec2((float(x3) + 0.5) * (1.0 / 256.0), (float(y3) + 0.5) * (1.0 / 256.0)), 0.0).x;
+
+      float thresh = center_d + float(s + 1u) * 0.015625;
+      hit0 += (d0 < thresh) ? 0.0625 : 0.0;
+      hit1 += (d1 < thresh) ? 0.0625 : 0.0;
+      hit2 += (d2 < thresh) ? 0.0625 : 0.0;
+      occ += fma(abs(d3 - center_d), 0.25, 0.03125);
+      refl += (d0 + d1 + d2 - 3.0 * d3) * 0.0625;
+   }
+
+   float inv_steps = 1.0 / float(pc.steps);
+   float ao = clamp(1.0 - (hit0 + hit1 + hit2) * inv_steps, 0.125, 1.0);
+
+   /* Tiled light evaluation over the active bitmask. */
+   vec3 lit = alb * (0.125 * ao);
+   uint bits = lmask;
+   while (bits != 0u) {
+      uint li = uint(findLSB(bits));
+      bits &= (bits - 1u);
+      vec4 lp = lights_buf.data[li * 2u];
+      vec4 lc = lights_buf.data[li * 2u + 1u];
+      vec3 lv = vec3(lp.xy - pix_uv, lp.z - center_d);
+      float d2 = dot(lv, lv) + 0.0625;
+      float ndl = max(0.0, dot(N, lv * inversesqrt(d2)));
+      float spec = fma(abs(ndl - rough), 0.5, 0.25);
+      lit += alb * lc.rgb * (lc.w * ndl * spec / d2);
+   }
+
+   float tag_bias = float(tag) * (1.0 / 512.0);
+   vec3 out_rgb = clamp(lit * (1.0 + clamp(refl * inv_steps, -0.25, 0.25)) + vec3(tag_bias),
+                        vec3(0.0), vec3(4.0));
+   float out_a = clamp(occ * inv_steps, 0.0, 4.0);
+   imageStore(dst_hdr, ivec2(gid), vec4(out_rgb, out_a));
+}

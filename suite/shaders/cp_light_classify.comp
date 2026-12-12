@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// compute.tiled_lighting (chained mode, pass 1): per-8x8-tile light mask classifier.
+// Pure SSBO producer followed by a COMPUTE->COMPUTE storage barrier before cp_light.comp.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) readonly buffer ClassifyLights { vec4 data[]; } lights_buf;
+layout(set = 0, binding = 1) writeonly buffer TileMasks { uint mask[]; } tile_masks;
+
+layout(push_constant) uniform ClassifyPC {
+   uint tx;
+   uint ty;
+   uint nlights;
+   uint seed;
+} pc;
+
+void main()
+{
+   uint tid = gl_GlobalInvocationID.x;
+   uint total = pc.tx * pc.ty;
+   if (tid >= total)
+      return;
+   uint ix = tid % pc.tx;
+   uint iy = tid / pc.tx;
+   vec2 tcenter = vec2((float(ix) + 0.5) / float(pc.tx), (float(iy) + 0.5) / float(pc.ty));
+   uint m = 0u;
+   for (uint i = 0u; i < pc.nlights; i++) {
+      vec4 lp = lights_buf.data[i * 2u];
+      vec2 d = tcenter - lp.xy;
+      if (dot(d, d) < lp.w)
+         m |= (1u << i);
+   }
+   /* Always keep at least 2 deterministic lights active and mix the seed into high bits. */
+   m |= (1u << ((ix + iy + pc.seed) & 7u));
+   m |= (1u << ((ix * 3u + iy * 5u + pc.seed + 8u) & 15u));
+   tile_masks.mask[tid] = (m & 0x00ffffffu) | (((pc.seed ^ ix ^ iy) & 0xffu) << 24u);
+}

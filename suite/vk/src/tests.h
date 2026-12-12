@@ -53,3 +53,10 @@ int gb_run_compute_small_dispatches(const struct gb_opts *o);
 int gb_run_render_ts_query_passes(const struct gb_opts *o);
 int gb_run_render_dx11_draws(const struct gb_opts *o);
 int gb_run_render_tiny_passes(const struct gb_opts *o);
+/* Cyberpunk 2077 representative GPU benchmarks (tests_cp2077.c). */
+int gb_run_compute_volumetric_fog(const struct gb_opts *o);
+int gb_run_compute_tiled_lighting(const struct gb_opts *o);
+int gb_run_render_gbuf_opaque(const struct gb_opts *o);
+int gb_run_render_depth_clear_load(const struct gb_opts *o);
+int gb_run_render_disjoint_att_barriers(const struct gb_opts *o);
+int gb_run_desc_pool_churn(const struct gb_opts *o);
