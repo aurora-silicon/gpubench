@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// render.disjoint_att_barriers (kind=cdm_feed): compute producer writing per-pass
+// color data into an SSBO consumed by the subsequent fragment shader. Guards that
+// render-start USC cache invalidation is preserved after compute writes.
+#version 450
+layout(local_size_x = 32) in;
+
+layout(set = 0, binding = 0) writeonly buffer FeedBuf { vec4 entries[]; } feed;
+
+layout(push_constant) uniform CdmFeedPC {
+   uint pass_idx;
+   uint seed;
+} pc;
+
+void main()
+{
+   uint lid = gl_LocalInvocationID.x;
+   if (lid == 0u) {
+      float r = float(((pc.seed + pc.pass_idx * 3u) & 31u) + 1u) * (1.0 / 32.0);
+      float g = float(((pc.seed * 3u + pc.pass_idx * 5u) & 31u) + 1u) * (1.0 / 32.0);
+      float b = float(((pc.seed * 7u + pc.pass_idx) & 31u) + 1u) * (1.0 / 32.0);
+      feed.entries[pc.pass_idx] = vec4(r, g, b, 1.0);
+   }
+}

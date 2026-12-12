@@ -1914,6 +1914,13 @@ const struct gb_test gb_tests[] = {
    {"render.ts_query_passes", gb_run_render_ts_query_passes},
    {"render.dx11_draws", gb_run_render_dx11_draws},
    {"render.tiny_passes", gb_run_render_tiny_passes},
+   /* Cyberpunk 2077 representative GPU benchmarks */
+   {"compute.volumetric_fog", gb_run_compute_volumetric_fog},
+   {"compute.tiled_lighting", gb_run_compute_tiled_lighting},
+   {"render.gbuf_opaque", gb_run_render_gbuf_opaque},
+   {"render.depth_clear_load", gb_run_render_depth_clear_load},
+   {"render.disjoint_att_barriers", gb_run_render_disjoint_att_barriers},
+   {"desc.pool_churn", gb_run_desc_pool_churn},
    {NULL, NULL},
 };
 

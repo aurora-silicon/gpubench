@@ -195,6 +195,9 @@ gb_vk_create(struct gb_vk *vk, int device_index, int nqueues)
    vk->has_draw_indirect_count = f12.drawIndirectCount;
    vk->has_descriptor_indexing =
       f12.descriptorIndexing && f12.runtimeDescriptorArray && f12.shaderSampledImageArrayNonUniformIndexing;
+   vk->has_uab_sampled_images =
+      f12.descriptorIndexing && f12.descriptorBindingSampledImageUpdateAfterBind &&
+      f12.descriptorBindingPartiallyBound && f2.features.shaderSampledImageArrayDynamicIndexing;
    vk->has_float16 = f12.shaderFloat16;
    vk->has_8bit_storage = f12.storageBuffer8BitAccess && f12.shaderInt8;
    vk->has_buffer_device_address = f12.bufferDeviceAddress;
@@ -212,7 +215,9 @@ gb_vk_create(struct gb_vk *vk, int device_index, int nqueues)
       .timelineSemaphore = VK_TRUE,
       .hostQueryReset = VK_TRUE,
       .drawIndirectCount = vk->has_draw_indirect_count ? VK_TRUE : VK_FALSE,
-      .descriptorIndexing = vk->has_descriptor_indexing ? VK_TRUE : VK_FALSE,
+      .descriptorIndexing = (vk->has_descriptor_indexing || vk->has_uab_sampled_images) ? VK_TRUE : VK_FALSE,
+      .descriptorBindingSampledImageUpdateAfterBind = vk->has_uab_sampled_images ? VK_TRUE : VK_FALSE,
+      .descriptorBindingPartiallyBound = vk->has_uab_sampled_images ? VK_TRUE : VK_FALSE,
       .runtimeDescriptorArray = vk->has_descriptor_indexing ? VK_TRUE : VK_FALSE,
       .shaderSampledImageArrayNonUniformIndexing = vk->has_descriptor_indexing ? VK_TRUE : VK_FALSE,
       .shaderUniformBufferArrayNonUniformIndexing =
@@ -244,6 +249,8 @@ gb_vk_create(struct gb_vk *vk, int device_index, int nqueues)
       e2.features.sampleRateShading = VK_TRUE;
    if (f2.features.shaderUniformBufferArrayDynamicIndexing)
       e2.features.shaderUniformBufferArrayDynamicIndexing = VK_TRUE;
+   if (f2.features.shaderSampledImageArrayDynamicIndexing)
+      e2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
    const char *exts[8];
    uint32_t enabled_exts = 0;
    void **tail = &e13.pNext;

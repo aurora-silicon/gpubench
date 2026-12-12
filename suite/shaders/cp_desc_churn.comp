@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// desc.pool_churn: minimal 4-descriptor compute shader (1 UBO + 2 SSBO + 1 sampled image)
+// used to verify descriptor sets allocated and updated from a linear VkDescriptorPool.
+#version 450
+layout(local_size_x = 32) in;
+
+layout(set = 0, binding = 0) uniform ChurnUbo { uvec4 v; } ubo;
+layout(set = 0, binding = 1) readonly buffer ChurnIn { uint data[]; } src_buf;
+layout(set = 0, binding = 2) writeonly buffer ChurnOut { uint data[]; } dst_buf;
+layout(set = 0, binding = 3) uniform sampler2D src_tex;
+
+layout(push_constant) uniform ChurnPC {
+   uint seed;
+} pc;
+
+void main()
+{
+   uint lid = gl_LocalInvocationID.x;
+   uint tv = uint(round(textureLod(src_tex, vec2(0.5, 0.5), 0.0).r * 255.0));
+   dst_buf.data[lid] = ubo.v.x + src_buf.data[lid] + tv + pc.seed + lid * 7u;
+}
