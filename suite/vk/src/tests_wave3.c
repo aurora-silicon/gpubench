@@ -98,7 +98,7 @@ compute_pipe_spec_w3(struct gb_vk *vk, const uint32_t *code, size_t bytes, int n
    VkShaderModule m = gb_shader(vk, code, bytes);
    VkComputePipelineCreateInfo cci = {
       .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-      .flags = gb_vk_want_pipeline_stats ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0,
+      .flags = vk->exec_props_enabled ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0,
       .stage = {
          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage = VK_SHADER_STAGE_COMPUTE_BIT,
@@ -1679,6 +1679,9 @@ static void
 dlight_read_stats(struct gb_vk *vk, VkPipeline pipe)
 {
    memset(&dlight_stats, 0, sizeof(dlight_stats));
+   if (!vk->exec_props_enabled)
+      return;
+
    PFN_vkGetPipelineExecutableStatisticsKHR gs =
       (PFN_vkGetPipelineExecutableStatisticsKHR)vkGetDeviceProcAddr(vk->dev, "vkGetPipelineExecutableStatisticsKHR");
    if (!gs)
