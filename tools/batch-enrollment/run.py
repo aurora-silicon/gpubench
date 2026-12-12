@@ -91,7 +91,8 @@ def enroll(args, env, device):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--board", required=True, choices=["j700","j714s","j773g","j516s","j316s","j413"])
+    boards = gate.read_json(kit / "fleet-boards.json")
+    p.add_argument("--board", required=True, choices=sorted(boards))
     p.add_argument("--sha", required=True)
     p.add_argument("--env", type=Path, help="Mesa loader environment; default is installed Mesa")
     p.add_argument("--corpus", required=True, type=Path)
@@ -99,8 +100,8 @@ def main():
     p.add_argument("--enroll", action="store_true")
     p.add_argument("--visual-only", action="store_true")
     args = p.parse_args()
-    if args.board == "j516s" and not args.visual_only:
-        p.error("J516s enrollment currently requires --visual-only")
+    if boards[args.board]["visual_only"] and not args.visual_only:
+        p.error(f"{args.board} enrollment currently requires --visual-only")
     args.out = args.out.resolve()
     args.out.mkdir()
     before = snapshot()

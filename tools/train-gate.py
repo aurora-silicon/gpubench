@@ -33,7 +33,9 @@ def request(args):
         return git("rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
     base, candidate = commit(args.base), commit(args.candidate)
     boards = args.boards
-    require(len(set(boards)) == len(boards) >= 2 and "j700" in boards, "select J700 and another board")
+    required = {name for name, policy in BOARDS.items() if policy.get("required")}
+    require(len(set(boards)) == len(boards) >= 2 and required <= set(boards) <= BOARDS.keys(),
+            f"select at least two enrolled boards, including {', '.join(sorted(required))}")
     require(base != candidate, "empty batch")
     git("merge-base", "--is-ancestor", base, candidate)
     members = []
@@ -122,9 +124,6 @@ def cross_boot(a, b, meta, calibration, restored=None):
     require(a["identity"] == b["identity"], "Mesa identity changed between boots")
     if a["crcs"] != b["crcs"]:
         return "FLAG", "cross-boot CRC change"
-    if a["visual_only"]:
-        return "PASS", "visual only"
-    centre = lambda run, case: median(run["perf"][case]["median_us"].values())
     if restored is not None:
         if restored["verdict"] != "PASS":
             return "FLAG", "restored boot inconclusive"
@@ -132,6 +131,10 @@ def cross_boot(a, b, meta, calibration, restored=None):
                 restored["executors_sha256"] == a["executors_sha256"], "Mesa identity changed between boots")
         if restored["crcs"] != a["crcs"]:
             return "FLAG", "cross-boot CRC change"
+    if a["visual_only"]:
+        return "PASS", "visual only"
+    centre = lambda run, case: median(run["perf"][case]["median_us"].values())
+    if restored is not None:
         reference = {case: (centre(a, case) + centre(restored, case)) / 2 for case in a["perf"]}
         floors = {case: abs(centre(restored, case) / centre(a, case) - 1) for case in a["perf"]}
         noise = {case: max(run["perf"][case]["noise"] for run in (a, b, restored)) for case in a["perf"]}
@@ -176,9 +179,12 @@ def board_result(job, req, board):
         faults[arm] = h["gpu_faults"]
         for key in ("new_kernel_errors","failed_units"):
             require(type(h[key]) is int and h[key] == 0, f"{arm} health: {key}")
-        if arm != "restored" or "summary_sha256" in m:
+        if arm == "restored" and "summary_sha256" not in m:
+            require(not {"manifest_sha256", "mesa_libs_sha256", "capture_frames"}.intersection(m)
+                    and not (row/"run/summary.json").exists(), "incomplete restored measurement")
+        else:
             expect = dict(A=req["base"], B=req["candidate"]) if mesa else dict(A=req["mesa"], B=req["mesa"])
-            result[arm] = summary(row, m, expect, board == "j516s")
+            result[arm] = summary(row, m, expect, BOARDS[board]["visual_only"])
     if mesa:
         s = result["pair"]
         if faults["pair"] and s["verdict"] != "FAIL":
@@ -193,9 +199,10 @@ def board_result(job, req, board):
     base, candidate, restored = (metadata[key] for key in ("base","candidate","restored"))
     require(len({m["boot_id"] for m in metadata.values()}) == 3 and
             base["build_id"] == restored["build_id"] != candidate["build_id"], "invalid one-shot/restore sequence")
-    require(base["manifest_sha256"] == candidate["manifest_sha256"], "corpus changed across boots")
-    require(base["mesa_libs_sha256"] == candidate["mesa_libs_sha256"] ==
-            restored.get("mesa_libs_sha256", base["mesa_libs_sha256"]), "Mesa library bytes changed")
+    # Health-only restorations have no replay corpus or library measurements.
+    for arm in result:
+        require(metadata[arm].get("manifest_sha256") == base["manifest_sha256"], "corpus changed across boots")
+        require(metadata[arm].get("mesa_libs_sha256") == base["mesa_libs_sha256"], "Mesa library bytes changed")
     if faults["base"] or faults["restored"]:
         return "FLAG", "GPU fault on stock boot"
     if faults["candidate"] and result["base"]["verdict"] == "PASS":

@@ -140,6 +140,101 @@ def test_kernel_crossover_needs_a_clean_restored_boot(tmp_path):
                          kernel_run({}, identity={"A":"other"}))
 
 
+def measured_kernel_job(job, board, *, visual=False):
+    req = dict(kind="kernel", base="a"*40, candidate="b"*40, mesa="f"*40)
+    dump(job/"request.json", req)
+    token = fleet.digest(job/"request.json")
+    boots = {}
+    for arm in ("base", "candidate", "restored"):
+        row = job/board/arm
+        (row/"run").mkdir(parents=True)
+        kernel = "candidate" if arm == "candidate" else "base"
+        boots[arm] = dict(gpu_faults=0, new_kernel_errors=0, failed_units=0)
+        run = kernel_run({}, kernel=kernel, visual_only=visual, scope="gpubench + captures",
+                         requested_sha=dict(A=req["mesa"], B=req["mesa"]), findings=[], kernel_faults=[],
+                         crcs={case: dict(A="12345678", B="12345678") for case in fleet.CASES},
+                         replays=[dict(arm=s, trace="game.gfxr", frame="2", bad_fraction=0,
+                                       region_bad_fraction=None) for s in "AB"])
+        if visual:
+            run["perf"] = {}
+        for timing in run["perf"].values():
+            timing["verdict"] = "PASS"
+        dump(row/"run/summary.json", run)
+        dump(row/"row.json", dict(board=board, arm=arm, boot_id=arm, release=kernel,
+                                  kernel_commit=req[kernel], build_id=kernel, request_sha256=token,
+                                  manifest_sha256="1"*64, mesa_libs_sha256=dict(gl="2"*64, vk="3"*64),
+                                  capture_frames=1, summary_sha256=fleet.digest(row/"run/summary.json")))
+    dump(job/board/"health.json", dict(request_sha256=token, restored=True, boots=boots))
+    return req
+
+
+@pytest.mark.parametrize("field,value,reason", [
+    ("manifest_sha256", "4"*64, "corpus changed across boots"),
+    ("mesa_libs_sha256", dict(gl="2"*64, vk="4"*64), "Mesa library bytes changed"),
+    ("mesa_libs_sha256", None, "Mesa library bytes changed"),
+])
+def test_measured_restore_requires_the_same_inputs(tmp_path, field, value, reason):
+    req = measured_kernel_job(tmp_path, "j700")
+    assert fleet.board_result(tmp_path, req, "j700") == ("PASS", "three-boot crossover")
+    path = tmp_path/"j700/restored/row.json"
+    row = fleet.read(path)
+    if value is None:
+        del row[field]
+    else:
+        row[field] = value
+    dump(path, row)
+    with pytest.raises(ValueError, match=reason):
+        fleet.board_result(tmp_path, req, "j700")
+
+
+@pytest.mark.parametrize("verdict,reason", [
+    ("FLAG", "restored boot inconclusive"),
+    ("FAIL", "restored boot inconclusive"),
+    ("PASS", "cross-boot CRC change"),
+])
+def test_visual_only_checks_the_measured_restore(tmp_path, verdict, reason):
+    req = measured_kernel_job(tmp_path, "j516s", visual=True)
+    assert fleet.board_result(tmp_path, req, "j516s") == ("PASS", "visual only")
+    row = tmp_path/"j516s/restored"
+    run = fleet.read(row/"run/summary.json")
+    if verdict == "PASS":
+        # Both arms still agree within this boot.
+        run["crcs"]["gl/render.postfx"] = dict(A="87654321", B="87654321")
+    else:
+        # Replay stops at the first mismatch. A failure on A flags the baseline.
+        if verdict == "FLAG":
+            run["replays"].pop()
+        shot = run["replays"][-1]
+        shot["bad_fraction"] = 0.1
+        run.update(verdict=verdict, findings=[[verdict, f"{shot['arm']} game.gfxr frame/call 2 differs from golden"]])
+    dump(row/"run/summary.json", run)
+    meta = fleet.read(row/"row.json")
+    meta["summary_sha256"] = fleet.digest(row/"run/summary.json")
+    dump(row/"row.json", meta)
+    assert fleet.board_result(tmp_path, req, "j516s") == ("FLAG", reason)
+
+
+def test_roster_controls_visual_checks_and_allows_unmeasured_restore(tmp_path, monkeypatch):
+    board = "fixture"
+    monkeypatch.setitem(fleet.BOARDS, board, {"visual_only": True})
+    req = measured_kernel_job(tmp_path, board, visual=True)
+    row = tmp_path/board/"restored"
+    path = row/"row.json"
+    meta = fleet.read(path)
+    del meta["summary_sha256"]
+    dump(path, meta)
+    with pytest.raises(ValueError, match="incomplete restored"):
+        fleet.board_result(tmp_path, req, board)
+    for key in ("manifest_sha256", "mesa_libs_sha256", "capture_frames"):
+        del meta[key]
+    (row/"run/summary.json").unlink()
+    dump(path, meta)
+    assert fleet.board_result(tmp_path, req, board) == ("PASS", "visual only")
+    monkeypatch.setitem(fleet.BOARDS, board, {"visual_only": False})
+    with pytest.raises(ValueError, match="tested arms differ"):
+        fleet.board_result(tmp_path, req, board)
+
+
 def test_same_boot_is_not_calibration(tmp_path):
     run = {"requested_sha":{"A":"m","B":"m"},"visual_only":False,"replays":[{}],"scope":"gpubench + captures"}
     (tmp_path/"run").mkdir()
@@ -204,6 +299,7 @@ def test_fleet_kit_is_reproducible_and_complete(tmp_path, monkeypatch):
     assert (tmp_path/"a.tar.gz").read_bytes() == (tmp_path/"b.tar.gz").read_bytes()
     with tarfile.open(tmp_path/"a.tar.gz") as tar:
         names = set(tar.getnames())
+        assert json.load(tar.extractfile("fleet/fleet-boards.json")) == fleet.BOARDS
         assert {"fleet/fleet_row.py","fleet/batch-gate.py","fleet/bin/gpubench-vk","fleet/bin/gfxrecon-replay",
                 "fleet/corpus/b1.json","fleet/corpus/t.gfxr","fleet/corpus/goldens/b1/t.png","fleet/SHA256SUMS"} <= names
         assert tar.getmember("fleet/bin/gpubench-vk").mode == 0o755
