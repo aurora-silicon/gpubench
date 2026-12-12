@@ -611,7 +611,6 @@ ps_check(struct gb_vk *vk, void *p, struct gb_check *chk)
 static const char *const ps_params[] = {"targets", "fmt", "splits", "draws", "mode", "gap", "res", NULL};
 static const struct gb_stream_test t_render_pass_split = {
    .name = "render.pass_split", .known_params = ps_params,
-   .single_queue = true, /* All in-flight submissions reuse this G-buffer. */
    .default_depths = {1, 2}, .ndefault = 2,
    .setup = ps_setup, .teardown = ps_teardown, .record = ps_record,
    .parts = ps_parts, .record_part = ps_record_part,
@@ -621,5 +620,9 @@ static const struct gb_stream_test t_render_pass_split = {
 int
 gb_run_render_pass_split(const struct gb_opts *o)
 {
-   return gb_run_stream_test(o, &t_render_pass_split);
+   /* The verified multi-queue runner allocates one G-buffer per queue.
+    * Without verification, queues would race on the shared attachments. */
+   struct gb_stream_test test = t_render_pass_split;
+   test.single_queue = !o->verify;
+   return gb_run_stream_test(o, &test);
 }
