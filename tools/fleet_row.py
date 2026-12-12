@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 
-BOARDS = {"j700", "j773g", "j714s", "j516s", "j316s", "j413"}
+BOARDS = json.loads(Path(__file__).with_name("fleet-boards.json").read_text())
 RESULT_CODES = {"PASS": 0, "FLAG": 2, "FAIL": 1}
 
 
@@ -86,7 +86,7 @@ def collect(args):
         cmd = [sys.executable, Path(__file__).with_name("batch-gate.py"), "--out", args.out/"run",
                "--bin", args.bin, "--traces", args.traces, "--base", a, args.base_env,
                "--candidate", b, args.base_env if req["kind"] == "kernel" else args.candidate_env]
-        if args.board == "j516s":
+        if BOARDS[args.board]["visual_only"]:
             cmd.append("--visual-only")
         rc = subprocess.run(cmd).returncode
         summary = args.out/"run/summary.json"

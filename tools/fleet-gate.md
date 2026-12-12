@@ -20,7 +20,7 @@ python3 tools/fleet-kit.py --boards j700 j773g --bin "$BENCH_AND_REPLAYERS" \
   --captures "$CAPTURES" --libs "$REPLAYER_LIBS" --out kit-fleet-$(git rev-parse --short HEAD).tar.gz
 ```
 
-- **Contents:** `fleet/fleet_row.py`, `fleet/batch-gate.py`, the executors and replayers in `fleet/bin`, each board's manifest, captures and goldens in `fleet/corpus`, and `fleet/SHA256SUMS`.
+- **Contents:** `fleet/fleet_row.py`, `fleet/fleet-boards.json`, `fleet/batch-gate.py`, the executors and replayers in `fleet/bin`, each board's manifest, captures and goldens in `fleet/corpus`, and `fleet/SHA256SUMS`.
 - **Pinning:** the tool refuses a capture, golden or replayer that differs from what a board's manifest pins. Boards that pin different replayers (J316s and J413 use GFXReconstruct 1.0.5, J700 and J773g 0.9.18) need separate kits.
 - **Naming:** the same inputs give a byte-identical tarball, and an existing file is never replaced. Hand the kit over by path and sha256.
 
@@ -53,7 +53,7 @@ python3 tools/fleet_row.py request.json --board "$BOARD" --arm pair --out pair \
   --base-env a.json --candidate-env b.json --bin "$BENCH_BIN" --traces "$MANIFEST"
 ```
 
-Copy the completed `pair/` evidence into `JOB/BOARD/`. Keep any existing targeted CTS rows alongside this gate. J516s automatically runs visual only.
+Copy the completed `pair/` evidence into `JOB/BOARD/`. Keep any existing targeted CTS rows alongside this gate. The [fleet roster](fleet-boards.json) records which rows require visual checks only and which boards every batch must include. The enrollment kit, row collector and host use the same roster. Update it when adding a board or qualifying timings, then refresh both kits.
 
 ## Kernel lead
 
@@ -63,7 +63,7 @@ Dispatch with `--kind kernel --tree "$LINUX_REPO" --base "$BASE_KERNEL" --candid
 2. Have the lead stage and boot the candidate with its existing dead-man and saved stock entry. On that boot repeat the command with `--arm candidate --kernel-identity candidate.json --out candidate`. Use the exact same Mesa libraries and corpus.
 3. Boot the base build again and repeat the command with `--arm restored --kernel-identity base.json --out restored`, with the same measurement arguments. Base, candidate and restored then form an A, B, A crossover. The candidate is compared with the mean of the two base boots, which cancels a steady drift, and the base-to-restored change is the floor; no calibration file is needed. Without the measurement arguments the restored arm only checks identity. The board's reviewed `calibration.json` then supplies the floor, from two same-kernel stock enrollment boots: `python3 tools/batch-enrollment/calibrate.py boot1 boot2 > calibration.json`. Reviewed calibrations live in `tools/batch-gate/calibration/BOARD.json`, next to the board's replay manifest. Copy the three directories (and any calibration) into `JOB/BOARD/`, then return the Mac to its stock entry. Retain power/clock and library evidence from all boots.
 
-The collector records the three boot IDs and verifies stock was restored. A candidate-only output mismatch can fail the batch. A cross-boot timing slowdown requires a repeat crossover under the lead. Missing or noisy calibration leaves perf pending.
+The collector records the three boot IDs and verifies stock was restored. A measured return to stock must pass its checks on the same corpus, libraries and executors, even for visual-only rows. A candidate-only output mismatch can fail the batch. A cross-boot timing slowdown requires a repeat crossover under the lead. Missing or noisy calibration leaves perf pending.
 
 ## Health and publication
 

@@ -35,6 +35,7 @@ def collect(boards, bin_dir, captures, libs):
             raise ValueError(f"{path}: two boards need different contents")
         files[path] = (data, executable)
 
+    add("fleet/fleet-boards.json", (TOOLS / "fleet-boards.json").read_bytes())
     add("fleet/fleet_row.py", (TOOLS / "fleet_row.py").read_bytes(), True)
     add("fleet/batch-gate.py", (TOOLS / "batch-gate.py").read_bytes(), True)
     for name in EXECUTORS:

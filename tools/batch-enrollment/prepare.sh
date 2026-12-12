@@ -7,7 +7,7 @@ out=${1:?usage: prepare.sh NEW_KIT GPUBENCH_BIN}
 bin=${2:?supply directory containing gpubench-gl and gpubench-vk}
 mkdir "$out"
 mkdir "$out/bin" "$out/ref"
-cp "$src"/{../batch-gate.py,run.py} "$out/"
+cp "$src"/{../batch-gate.py,../fleet-boards.json,run.py} "$out/"
 cp "$bin"/gpubench-{gl,vk} "$out/bin/"
 for tool in gfxrecon-replay eglretrace; do cp "$(command -v "$tool")" "$out/bin/"; done
 cp "$src/ref/glframe0000006935.png" "$out/ref/"
