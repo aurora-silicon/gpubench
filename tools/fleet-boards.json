@@ -1,0 +1,8 @@
+{
+  "j316s": {"visual_only": false},
+  "j413":  {"visual_only": false},
+  "j516s": {"visual_only": true},
+  "j700":  {"visual_only": false, "required": true},
+  "j714s": {"visual_only": false},
+  "j773g": {"visual_only": false}
+}
