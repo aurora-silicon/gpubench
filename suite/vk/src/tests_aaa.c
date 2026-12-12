@@ -27,12 +27,9 @@
 #define PS_HASH_ROUNDS 32u /* pass_split.frag */
 
 enum ps_mode { PS_ONE_CB, PS_MULTI_CB };
-/* What is recorded between two instances: nothing; a framebuffer-local
- * attachment barrier; a vkd3d-style UAV barrier (shader writes to shader
- * reads of the pre-rasterization, fragment and compute stages, the shape
- * GTA V records between its splits); vkd3d-proton's render-target layout
- * decay (every attachment to GENERAL after an instance, back before the
- * next); a 64-thread compute dispatch. */
+/* Each LOAD depends on the preceding STORE. The gap selects no extra work,
+ * a framebuffer-global dependency, a vkd3d-style UAV barrier, render-target
+ * layout decay through GENERAL or a 64-thread compute dispatch. */
 enum ps_gap { PS_GAP_NONE, PS_GAP_BARRIER, PS_GAP_UAV, PS_GAP_DECAY, PS_GAP_COMPUTE };
 
 struct ps_push {
@@ -72,7 +69,7 @@ ps_parse_res(const char *s, uint32_t *w, uint32_t *h)
       *w = 2560, *h = 1440;
    else if (!strcmp(s, "2160p"))
       *w = 3840, *h = 2160;
-   else if (sscanf(s, "%ux%u", w, h) != 2 || !*w || !*h || *w > 16384 || *h > 16384)
+   else if (sscanf(s, "%ux%u", w, h) != 2 || *w < 8 || *h < 8 || *w > 16384 || *h > 16384)
       return false;
    return true;
 }
@@ -262,7 +259,7 @@ ps_setup(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t errlen)
    long splits = gb_param_int(o, "splits", 8);
    long draws = gb_param_int(o, "draws", 88);
    if (!ps_parse_res(res, &st->w, &st->h)) {
-      snprintf(err, errlen, "res=%s: native, 1080p, 1440p, 2160p or WxH", res);
+      snprintf(err, errlen, "res=%s: native, 1080p, 1440p, 2160p or WxH (each 8..16384)", res);
       goto fail;
    }
    if (!strcmp(fmt, "rgba8"))
@@ -413,10 +410,42 @@ ps_decay(const struct ps_state *st, VkCommandBuffer cb, bool to_general)
 }
 
 static void
+ps_barrier(VkCommandBuffer cb, const VkMemoryBarrier2 *mb, VkDependencyFlags flags)
+{
+   VkDependencyInfo di = {
+      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+      .dependencyFlags = flags,
+      .memoryBarrierCount = 1,
+      .pMemoryBarriers = mb,
+   };
+   vkCmdPipelineBarrier2(cb, &di);
+}
+
+static void
 ps_pass(const struct ps_state *st, VkCommandBuffer cb, uint32_t pass)
 {
-   if (st->gap == PS_GAP_DECAY && pass > 0)
+   /* Pass zero loads the setup clear or the previous submission's stores.
+    * Keep reuse framebuffer-local unless the gap calls for a global barrier.
+    * Decay already orders the accesses through its layout transitions. */
+   if (st->gap == PS_GAP_DECAY && pass > 0) {
       ps_decay(st, cb, false);
+   } else {
+      VkMemoryBarrier2 mb = {
+         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+         .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+         .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+         .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+         .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+      };
+      ps_barrier(cb, &mb, pass > 0 && st->gap == PS_GAP_BARRIER ? 0 : VK_DEPENDENCY_BY_REGION_BIT);
+   }
    ps_begin(cb, st, VK_ATTACHMENT_LOAD_OP_LOAD);
    VkViewport v = {0, 0, (float)st->w, (float)st->h, 0, 1};
    VkRect2D sc = {{0, 0}, {st->w, st->h}};
@@ -439,29 +468,25 @@ ps_gap(const struct ps_state *st, VkCommandBuffer cb, uint32_t pass)
    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
    switch (st->gap) {
    case PS_GAP_NONE:
-      return;
    case PS_GAP_BARRIER:
-      mb.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
-                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-      mb.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
-                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-      mb.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-      mb.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
-                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-      break;
+      return;
    case PS_GAP_UAV:
       mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT |
                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
                                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
       mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
-      break;
+      ps_barrier(cb, &mb, 0);
+      return;
    case PS_GAP_DECAY:
       ps_decay(st, cb, true);
       return;
    case PS_GAP_COMPUTE:
+      /* Each gap writes a distinct scratch range, reused next submission. */
+      if (pass == 0) {
+         mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+         mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+         ps_barrier(cb, &mb, 0);
+      }
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, st->gap_pipe.pipe);
       vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, st->gap_pipe.layout, 0, 1,
                               &st->gap_pipe.set, 0, NULL);
@@ -469,12 +494,6 @@ ps_gap(const struct ps_state *st, VkCommandBuffer cb, uint32_t pass)
       vkCmdDispatch(cb, 1, 1, 1);
       return;
    }
-   VkDependencyInfo di = {
-      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-      .memoryBarrierCount = 1,
-      .pMemoryBarriers = &mb,
-   };
-   vkCmdPipelineBarrier2(cb, &di);
 }
 
 /* mode=one_cb: every instance in the one command buffer. */
@@ -592,6 +611,7 @@ ps_check(struct gb_vk *vk, void *p, struct gb_check *chk)
 static const char *const ps_params[] = {"targets", "fmt", "splits", "draws", "mode", "gap", "res", NULL};
 static const struct gb_stream_test t_render_pass_split = {
    .name = "render.pass_split", .known_params = ps_params,
+   .single_queue = true, /* All in-flight submissions reuse this G-buffer. */
    .default_depths = {1, 2}, .ndefault = 2,
    .setup = ps_setup, .teardown = ps_teardown, .record = ps_record,
    .parts = ps_parts, .record_part = ps_record_part,
