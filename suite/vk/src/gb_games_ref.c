@@ -655,7 +655,7 @@ gb_cp_depth_check_d32f(struct gb_check *chk, const float *got, uint32_t w, uint3
       for (uint32_t x = 0; x < w; x++) {
          float want = (x < hw && y < hh) ? quad_z : clear_z;
          float g = got[(size_t)y * w + x];
-         if (fabsf(g - want) > 1e-5f) {
+         if (!isfinite(g) || fabsf(g - want) > 1e-5f) {
             gb_log("depth_clear_load d32f mismatch at (%u,%u): got %.6f want %.6f", x, y, g, want);
             chk->valid = false;
             return;

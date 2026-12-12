@@ -138,6 +138,9 @@ void gb_img_destroy(struct gb_vk *vk, struct gb_img *im);
 void gb_buf_readback(struct gb_vk *vk, const struct gb_buf *src, void *dst, size_t bytes);
 void gb_buf_upload(struct gb_vk *vk, const void *src, struct gb_buf *dst, size_t bytes);
 void gb_img_readback(struct gb_vk *vk, const struct gb_img *im, VkImageLayout cur_layout, void *dst, size_t bpp);
+/* Make a copy into a coherent staging buffer visible to host reads after completion. */
+void gb_copy_to_host_barrier(VkCommandBuffer cb, VkBuffer buffer, VkDeviceSize bytes);
+
 /* Image barrier helper (sync2). */
 void gb_img_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to,
                     VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,

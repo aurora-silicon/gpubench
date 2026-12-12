@@ -162,6 +162,7 @@ cp_img3d_readback(struct gb_vk *vk, const struct cp_img3d *im, VkImageLayout cur
    VkBufferImageCopy r = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                           .imageExtent = {im->w, im->h, im->d}};
    vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stg.buf, 1, &r);
+   gb_copy_to_host_barrier(cb, stg.buf, bytes);
    gb_img_barrier(cb, im->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cur_layout,
                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
@@ -196,6 +197,7 @@ cp_depth_readback(struct gb_vk *vk, const struct gb_img *im, void *dst, size_t b
    VkBufferImageCopy r = {.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1},
                           .imageExtent = {im->w, im->h, 1}};
    vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stg.buf, 1, &r);
+   gb_copy_to_host_barrier(cb, stg.buf, bytes);
    VkImageMemoryBarrier2 b2 = {
       .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
       .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
@@ -2091,7 +2093,8 @@ cp_desc_reset(struct gb_vk *vk, void *p, int count)
          .maxSets = st->sets, .poolSizeCount = 3, .pPoolSizes = ps};
       for (int i = 0; i < count; i++) {
          GB_VK_CHECK(vkCreateDescriptorPool(vk->dev, &pci, NULL, &st->slots[i].pool));
-         gb_buf_create(vk, 32 * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, &st->slots[i].out_buf);
+         gb_buf_create(vk, sizeof(st->ref), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       true, &st->slots[i].out_buf);
          st->slots[i].sets = calloc(st->sets, sizeof(VkDescriptorSet));
       }
    }
@@ -2172,9 +2175,10 @@ cp_desc_derive(const struct gb_opts *o, struct gb_result *r, const struct gb_sam
 static void
 cp_desc_check(struct gb_vk *vk, void *p, int output, struct gb_check *chk)
 {
-   (void)vk;
    struct cp_desc_state *st = p;
-   gb_check_words(chk, st->slots[output].out_buf.map, st->ref, st->ref_crc, 32);
+   uint32_t got[32];
+   gb_buf_readback(vk, &st->slots[output].out_buf, got, sizeof(got));
+   gb_check_words(chk, got, st->ref, st->ref_crc, 32);
 }
 
 static const char *const cp_desc_params[] = {"sets", "batch", NULL};
