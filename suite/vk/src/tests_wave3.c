@@ -1848,6 +1848,7 @@ static const struct gb_stream_test t_compute_deferred_light = {
    .name = "compute.deferred_light",
    .known_params = dlight_params,
    .default_depths = {1, 4}, .ndefault = 2,
+   .per_queue_state = true,
    .setup = dlight_setup,
    .teardown = dlight_teardown,
    .record = dlight_record,
