@@ -341,7 +341,10 @@ stream_run(GBStream *s, bool timed, uint64_t t0, uint64_t warmup_ns, int nwin, u
             if (timed) {
                double a = cb.GPUStartTime, b = cb.GPUEndTime;
                if (measured) {
-                  gb_samples_push(&out->gpu, (b - a) * 1e6);
+                  /* Overlapping command buffers share part of their interval.
+                   * Match Vulkan's per-queue accounting and keep the raw gap. */
+                  double start = have_last && last_end > a ? last_end : a;
+                  gb_samples_push(&out->gpu, b > start ? (b - start) * 1e6 : 0);
                   if (have_last)
                      gb_samples_push(&out->gap, (a - last_end) * 1e6);
                }
