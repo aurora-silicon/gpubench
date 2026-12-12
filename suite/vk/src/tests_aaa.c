@@ -612,6 +612,7 @@ static const char *const ps_params[] = {"targets", "fmt", "splits", "draws", "mo
 static const struct gb_stream_test t_render_pass_split = {
    .name = "render.pass_split", .known_params = ps_params,
    .default_depths = {1, 2}, .ndefault = 2,
+   .per_queue_state = true,
    .setup = ps_setup, .teardown = ps_teardown, .record = ps_record,
    .parts = ps_parts, .record_part = ps_record_part,
    .derive = ps_derive, .check = ps_check,
@@ -620,9 +621,5 @@ static const struct gb_stream_test t_render_pass_split = {
 int
 gb_run_render_pass_split(const struct gb_opts *o)
 {
-   /* The verified multi-queue runner allocates one G-buffer per queue.
-    * Without verification, queues would race on the shared attachments. */
-   struct gb_stream_test test = t_render_pass_split;
-   test.single_queue = !o->verify;
-   return gb_run_stream_test(o, &test);
+   return gb_run_stream_test(o, &t_render_pass_split);
 }
