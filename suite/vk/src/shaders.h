@@ -65,6 +65,7 @@ GB_SHADER(desc_search_comp)
 GB_SHADER(chain_step_comp)
 GB_SHADER(msaa_merge_frag)
 GB_SHADER(pass_chain_frag)
+GB_SHADER(deferred_light_comp)
 /* Game-derived shaders */
 GB_SHADER(tile_reduce8_comp)
 GB_SHADER(tile_reduce16_comp)

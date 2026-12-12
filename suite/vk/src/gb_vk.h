@@ -238,6 +238,7 @@ struct gb_stream_test {
    int ndefault;
    bool report_first; /* add first_us (cold first submission) to the first result */
    bool single_queue; /* the state is shared and cannot be used by concurrent queues */
+   bool per_queue_state; /* writable state belongs to its queue even without --verify */
    void *(*setup)(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t errlen);
    void (*teardown)(struct gb_vk *vk, void *state);
    gb_record_fn record;

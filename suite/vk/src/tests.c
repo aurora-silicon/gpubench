@@ -1899,6 +1899,7 @@ const struct gb_test gb_tests[] = {
    {"compute.chain", gb_run_compute_chain},
    {"render.msaa_merge", gb_run_render_msaa_merge},
    {"render.pass_chain", gb_run_render_pass_chain},
+   {"compute.deferred_light", gb_run_compute_deferred_light},
    {"render.pass_split", gb_run_render_pass_split},
    /* Queue rebind & context-churn benchmarks */
    {"queue.rebind", gb_run_queue_rebind},

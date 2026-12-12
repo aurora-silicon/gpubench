@@ -31,6 +31,7 @@ set(GB_SHADERS
   postfx_scene.vert postfx_scene.frag postfx_down.frag postfx_up.frag postfx_tonemap.frag
   blur_fp32_h.comp blur_fp32_v.comp corner_ring.comp desc_search.comp chain_step.comp msaa_merge.frag
   pass_chain.frag
+  deferred_light.comp
   tile_reduce8.comp tile_reduce16.comp tile_reduce32.comp
   small_dispatch_p0.comp small_dispatch_p32.comp small_dispatch_p128.comp
   dx11_draw.vert dx11_draw.frag tiny_pass.frag
