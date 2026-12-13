@@ -556,3 +556,19 @@ th:first-child, td:first-child { padding-left: 20px; font-family: var(--sans); }
   .overview-story, .overview-panel { padding: 14px; }
   .device-score { gap: 5px; grid-template-columns: minmax(4.7rem, 1fr) minmax(1.6rem, 1fr) 3.15rem 5.2rem; }
 }
+.community { margin-top: 28px; }
+.community-sub { color: var(--secondary); font-size: .9rem; margin-top: 4px; }
+.community-sub code, .community-cmd code { font-family: var(--mono); font-size: .84em; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+.community-badge { font-family: var(--mono); font-size: .8rem; color: var(--secondary); background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.community-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 14px; }
+.community-cmd { margin-left: auto; font-size: .85rem; color: var(--secondary); }
+.community-table-wrap { overflow-x: auto; margin-top: 10px; }
+.community-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.community-table th, .community-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.community-table th { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.community-strong { font-weight: 600; }
+.community-mono { font-family: var(--mono); font-size: .82rem; }
+.community-muted { color: var(--muted); font-size: .8rem; }
+.community-empty { color: var(--secondary); font-size: .9rem; margin: 12px 0 4px; }
+.community-recent { margin-top: 14px; }
+.community-recent summary { font-size: .9rem; font-weight: 500; color: var(--secondary); }

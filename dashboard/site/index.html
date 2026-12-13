@@ -7,8 +7,9 @@
   <meta name="description" content="Linux graphics benchmarks on Apple silicon for Vulkan, OpenGL, and Direct3D.">
   <title>GPU Benchmarks · Aurora Silicon</title>
   <link rel="icon" href="./aurora-silicon-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=14">
+  <link rel="stylesheet" href="./style.css?v=15">
   <script src="./app.js?v=27" type="module"></script>
+  <script src="./community.js?v=1" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -165,6 +166,35 @@
         </table>
       </template>
 
+      <section id="community-benchmarks" class="panel community" aria-labelledby="community-title">
+        <div class="comparison-heading">
+          <div>
+            <h2 id="community-title">Crowdsourced benchmarks</h2>
+            <p class="community-sub">Opt-in community <code>gpubench</code> submissions collected via <a href="https://telemetry.aurorasilicon.org">telemetry.aurorasilicon.org</a>, kept separate from verified lab records.</p>
+          </div>
+          <span id="community-badge" class="community-badge">Loading…</span>
+        </div>
+        <div class="filters community-filters">
+          <label>Device
+            <select id="community-device">
+              <option value="">All devices</option>
+            </select>
+          </label>
+          <label>API
+            <select id="community-api">
+              <option value="">All APIs</option>
+            </select>
+          </label>
+          <span class="community-cmd">Submit yours: <code>tools/bench.sh --device my-device --upload</code></span>
+        </div>
+        <p id="community-status" class="comparison-status" aria-live="polite"></p>
+        <div id="community-groups" class="community-table-wrap"></div>
+        <details id="community-recent-wrap" class="community-recent" hidden>
+          <summary id="community-recent-summary">Recent community runs</summary>
+          <div id="community-recent" class="community-table-wrap"></div>
+        </details>
+      </section>
+
       <details id="methodology" class="methodology">
         <summary>How comparisons are calculated</summary>
         <p>Each comparison pairs one Linux API with Metal on the same chip, workload, parameters, mode, depth and primary metric. Results from runs without a recorded output check count until they are remeasured; only a failed output check removes a result from the score.</p>
@@ -179,6 +209,7 @@
   </main>
   <footer class="frame footer">
     <a href="https://aurorasilicon.org">Aurora Silicon</a>
+    <a href="https://telemetry.aurorasilicon.org">Telemetry</a>
     <span>gpu.aurorasilicon.org</span>
   </footer>
 </body>
