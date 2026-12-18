@@ -249,6 +249,44 @@ def test_d3d_record_names_its_adapter_and_ties_mesa_to_it(tmp_path, vk_ids, mesa
     assert meta_path.parent.name.endswith(mesa or "unknown")
 
 
+@pytest.mark.parametrize("message, stops", [
+    ("thunderbolt 0-0: tunnel reset acknowledgment timed out", False),
+    ("aurora 406400000.gpu: GPU fault", True),
+])
+def test_linux_runner_filters_the_kernel_log_without_the_hostname(tmp_path, message, stops):
+    # A hostname that contains "aurora" must not turn every line into a GPU line.
+    stubs = {
+        "gpubench-vk": (
+            "if [ \"$1\" = --info ]; then printf '{\"device_name\":\"test\"}\\n'; "
+            "else printf '{\"test\":\"%s\",\"status\":\"ok\"}\\n' \"$2\"; fi"
+        ),
+        "journalctl": (
+            "host=' my-aurora-mac'\n"
+            "for arg; do [ \"$arg\" = --no-hostname ] && host=; done\n"
+            f"printf 'Jan 01 00:00:00%s kernel: %s\\n' \"$host\" '{message}'"
+        ),
+        "sudo": "exit 1",
+    }
+    for name, command in stubs.items():
+        executable = tmp_path / name
+        executable.write_text(f"#!/bin/sh\n{command}\n")
+        executable.chmod(0o755)
+    plan = tmp_path / "plan.txt"
+    plan.write_text("first suite one\nsecond suite two\n")
+    env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", GB_COOLDOWN_CMD="")
+    subprocess.run(
+        ["bash", str(TOOLS / "run-linux.sh"), "--plans", str(plan),
+         "--out-root", str(tmp_path / "records"), "--bin", str(tmp_path)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=True, timeout=10,
+    )
+
+    meta_path, = (tmp_path / "records").rglob("meta.json")
+    health = json.loads(meta_path.read_text())["health"]
+    assert health["stopped"] == ("after chunk first" if stops else None)
+    assert (message in health["gpu_log_lines"]) == stops
+    assert "my-aurora-mac" not in json.dumps(health)
+
+
 def test_linux_runner_rejects_an_unknown_api(tmp_path):
     record_root = tmp_path / "records"
     result = subprocess.run(

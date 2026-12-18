@@ -85,7 +85,7 @@ else
    for f in /sys/module/$km/parameters/*; do [ -r "$f" ] && par="$par${par:+,}\"$(basename "$f")\":\"$(cat "$f" 2>/dev/null)\""; done
    bidf=$(readelf -n "$(modinfo -n $km 2>/dev/null)" 2>/dev/null | awk '/Build ID/ { print $3; exit }')
    KMOD="{\"name\":\"$km\",\"build_id\":\"$bidf\",\"srcversion\":\"$bid\",\"params\":{$par}}"
-   KL=$(journalctl -k -b --since "@$T0" 2>/dev/null | grep -i -E 'aurora|asahi|agx|gpu|drm|fault|timeout' | tail -40 | esc)
+   KL=$(journalctl -k -b --since "@$T0" --no-hostname --no-pager -q 2>/dev/null | grep -i -E 'aurora|asahi|agx|gpu|drm|fault|timeout' | tail -40 | esc)
    alive=false; pgrep -x Hyprland > /dev/null && alive=true
    HEALTH="{\"kernel_log\":\"$KL\",\"desktop_alive\":$alive}"
    FW=null
