@@ -263,13 +263,19 @@ st_dev_create(struct st_dev *d, int device_index, const struct st_req *req)
 
    d->mem_host = d->mem_dev = UINT32_MAX;
    const VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+   const VkMemoryPropertyFlags hvc = hv | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+   uint32_t mem_host_uncached = UINT32_MAX;
    for (uint32_t i = 0; i < d->mp.memoryTypeCount; i++) {
       VkMemoryPropertyFlags f = d->mp.memoryTypes[i].propertyFlags;
-      if ((f & hv) == hv && d->mem_host == UINT32_MAX)
+      if ((f & hvc) == hvc && d->mem_host == UINT32_MAX)
          d->mem_host = i;
+      if ((f & hv) == hv && mem_host_uncached == UINT32_MAX)
+         mem_host_uncached = i;
       if ((f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && d->mem_dev == UINT32_MAX)
          d->mem_dev = i;
    }
+   if (d->mem_host == UINT32_MAX)
+      d->mem_host = mem_host_uncached;
    if (d->mem_dev == UINT32_MAX)
       d->mem_dev = d->mem_host;
    for (int i = 0; i < nq; i++) {
