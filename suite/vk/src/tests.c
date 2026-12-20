@@ -1175,6 +1175,35 @@ cr_thr_main(void *p)
    return NULL;
 }
 
+struct cr_phase {
+   const char *name;
+   const struct gb_pass *pass;
+};
+
+/* A failed submit or wait is more specific than a missing rate sample.
+ * A window with no completions is fine if the pass has other samples. */
+static bool
+cr_rates(struct gb_result *r, struct gb_samples *rates, const struct cr_phase *phases, int count)
+{
+   const struct cr_phase *bad = NULL;
+   for (int i = 0; i < count; i++) {
+      if (phases[i].pass->failed) {
+         bad = &phases[i];
+         break;
+      }
+      gb_pass_rate(phases[i].pass, &rates[i]);
+      if (!rates[i].n && !bad)
+         bad = &phases[i];
+   }
+   if (!bad)
+      return true;
+   char error[96];
+   snprintf(error, sizeof(error), "%s %s", bad->name,
+            bad->pass->failed ? "submit or wait failed" : "had no completions in the measured windows");
+   gb_result_finish(r, "fail", NULL, error);
+   return false;
+}
+
 static int
 run_concurrent(const struct gb_opts *o)
 {
@@ -1224,16 +1253,11 @@ run_concurrent(const struct gb_opts *o)
                                                                              "render=render.heavy:fill:1080p", NULL});
       gb_result_run_info(&r, o->warmup_ms, o->runs, o->run_ms);
       struct gb_samples s[4] = {0};
-      gb_pass_rate(&ca, &s[0]);
-      gb_pass_rate(&ra, &s[1]);
-      gb_pass_rate(&th[0].pass, &s[2]);
-      gb_pass_rate(&th[1].pass, &s[3]);
-      bool bad = ca.failed || ra.failed || th[0].pass.failed || th[1].pass.failed;
-      for (int i = 0; i < 4; i++)
-         bad |= !s[i].n;
-      if (bad) {
-         gb_result_finish(&r, "fail", NULL, "GPU wait timed out or no completions");
-      } else {
+      const struct cr_phase phases[] = {
+         {"compute alone", &ca}, {"render alone", &ra},
+         {"concurrent compute", &th[0].pass}, {"concurrent render", &th[1].pass},
+      };
+      if (cr_rates(&r, s, phases, 4)) {
          gb_result_metric(&r, "compute_alone_us", "us", true, &s[0], true);
          gb_result_metric(&r, "render_alone_us", "us", true, &s[1], true);
          gb_result_metric(&r, "compute_conc_us", "us", true, &s[2], true);
@@ -1281,12 +1305,10 @@ run_concurrent(const struct gb_opts *o)
                                                                          "render=render.light:tri", NULL});
       gb_result_run_info(&r, o->warmup_ms, o->runs, o->run_ms);
       struct gb_samples s3[3] = {0};
-      gb_pass_rate(&pc, &s3[0]);
-      gb_pass_rate(&pr, &s3[1]);
-      gb_pass_rate(&pi, &s3[2]);
-      if (pc.failed || pr.failed || pi.failed || !s3[0].n || !s3[1].n || !s3[2].n) {
-         gb_result_finish(&r, "fail", NULL, "GPU wait timed out or no completions");
-      } else {
+      const struct cr_phase phases[] = {
+         {"compute alone", &pc}, {"render alone", &pr}, {"interleaved compute and render", &pi},
+      };
+      if (cr_rates(&r, s3, phases, 3)) {
          gb_result_metric(&r, "us_per_submit", "us", true, &s3[2], true);
          gb_result_metric(&r, "latency_us", "us", true, &pi.latency, false);
          gb_result_metric(&r, "compute_only_us", "us", true, &s3[0], true);
