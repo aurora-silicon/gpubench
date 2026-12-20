@@ -52,7 +52,10 @@ for api in ([], ["--gles"]):
             assert r["warmup_ms"] == 20 and r["runs"] == 2 and r["run_ms"] == 250, r
             assert r["metrics"]["latency_us"]["n"] == r["counts"]["submits"], r
             m = r["metrics"]["us_per_submit"]
-            assert m["n"] == 2 and len(m["samples"]) == 2 and m["median"] > 0, r
+            # One rate sample per 250 ms run window that completed a submit. On a
+            # shared CPU runner a depth-1 submit can stall across a whole window,
+            # which then has no rate (seen as n == 1), so require at least one.
+            assert 1 <= m["n"] <= 2 and len(m["samples"]) == m["n"] and m["median"] > 0, r
             for metric in r["metrics"].values():
                 assert all(math.isfinite(metric[k]) for k in ("median", "p5", "p95")), r
                 assert metric["p5"] <= metric["median"] <= metric["p95"], r
