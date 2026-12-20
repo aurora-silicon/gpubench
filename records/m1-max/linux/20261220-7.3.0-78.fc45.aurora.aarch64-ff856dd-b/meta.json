@@ -1,0 +1,123 @@
+{
+ "schema": "gpubench-record/1",
+ "device": "m1-max",
+ "os": "linux",
+ "os_version": "Aurora Fedora Remix 45",
+ "os_build": null,
+ "kernel": "7.3.0-78.fc45.aurora.aarch64",
+ "kernel_module": {
+  "name": "aurora",
+  "build_id": "8efdc08027344b6d8f07a00110f59d8a80838a92",
+  "srcversion": null,
+  "params": {
+   "g16_vertex_clustering": "-1",
+   "g17_mesh_tvb_floor": "1",
+   "g18_app_a731": "0",
+   "g18_app_d514": "4294967295",
+   "g18_app_d62a": "1",
+   "g18_app_pool_test": "0",
+   "g18_app_preempt_mode": "1",
+   "g18_app_prepare_test": "0",
+   "g18_app_sma_pair": "393232",
+   "g18_app_sma_units": "0",
+   "g18_msaa4_fragment_word": "851977",
+   "m3_compute_batch_override": "0",
+   "m3_consistent_perf": "0",
+   "m3_mixed_batch": "0",
+   "m3_pipeline_depth": "0",
+   "m3_render_batch_budget_us": "18446744073709551615",
+   "m3_render_batch_override": "0",
+   "m3_render_internal_timestamps": "1",
+   "m3_render_stamp_coalesce": "0",
+   "m3_retire_mmio": "18446744073709551615"
+  }
+ },
+ "driver": {
+  "schema": "gpubench-info/1",
+  "api": "vulkan",
+  "device_name": "Apple M1 Max (G13C C0)",
+  "driver_name": "Borealis",
+  "driver_info": "Mesa 27.0.0-devel (git-ff856dd1b1), Borealis",
+  "api_version": "1.4.370",
+  "driver_version": "0x6863063",
+  "vendor_id": "0x10005",
+  "device_id": "0x6001",
+  "timestamp_period_ns": 1,
+  "queue_count": 1,
+  "device_local_heap_bytes": 16567500800
+ },
+ "mesa_sha": "ff856dd",
+ "gpu": {
+  "name": "Apple M1 Max (G13C C0)"
+ },
+ "firmware": "01-46bb1917",
+ "date_utc": "2026-12-20T21:53:55Z",
+ "host": "m1-max",
+ "suite_sha": "ccd294c",
+ "runner": {
+  "plans": "suite/plan.txt rt/plan.txt",
+  "chunks": "core-a,core-b,multi,feat",
+  "env": {
+   "GB_VERIFY": "1"
+  },
+  "duration_s": 188
+ },
+ "state_before": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 30600,
+   "thermal_zone1:cpu-e0-thermal": 54729,
+   "thermal_zone10:cpu-p13-thermal": 47466,
+   "thermal_zone11:cpu-p14-thermal": 47695,
+   "thermal_zone2:cpu-p00-thermal": 47248,
+   "thermal_zone3:cpu-p01-thermal": 45526,
+   "thermal_zone4:cpu-p02-thermal": 45688,
+   "thermal_zone5:cpu-p03-thermal": 45654,
+   "thermal_zone6:cpu-p04-thermal": 48270,
+   "thermal_zone7:cpu-p10-thermal": 45418,
+   "thermal_zone8:cpu-p11-thermal": 45691,
+   "thermal_zone9:cpu-p12-thermal": 47878
+  },
+  "cpufreq_khz": {
+   "policy0": 972000,
+   "policy2": 600000,
+   "policy6": 1056000
+  },
+  "devfreq": {},
+  "loadavg": "0.29 0.44 0.27 2/1052 10502"
+ },
+ "state_after": {
+  "thermal": {
+   "thermal_zone0:macsmc-battery": 31100,
+   "thermal_zone1:cpu-e0-thermal": 57307,
+   "thermal_zone10:cpu-p13-thermal": 50685,
+   "thermal_zone11:cpu-p14-thermal": 51398,
+   "thermal_zone2:cpu-p00-thermal": 50092,
+   "thermal_zone3:cpu-p01-thermal": 48869,
+   "thermal_zone4:cpu-p02-thermal": 48454,
+   "thermal_zone5:cpu-p03-thermal": 48966,
+   "thermal_zone6:cpu-p04-thermal": 50988,
+   "thermal_zone7:cpu-p10-thermal": 48465,
+   "thermal_zone8:cpu-p11-thermal": 48675,
+   "thermal_zone9:cpu-p12-thermal": 50769
+  },
+  "cpufreq_khz": {
+   "policy0": 600000,
+   "policy2": 1056000,
+   "policy6": 1056000
+  },
+  "devfreq": {},
+  "loadavg": "0.63 0.67 0.40 1/1060 13174"
+ },
+ "health": {
+  "gpu_log_lines": "",
+  "gpu_other_lines": "",
+  "desktop_alive": false,
+  "stopped": null
+ },
+ "notes": "J316c M1 Max; power profile balanced; charger connected; GPU driver drm/asahi (DRM driver name aurora); kernel command line has aurora.compute_preempt=1; OS firmware 27.2; run 2: kernel 7.3.0-78.fc45.aurora.aarch64 (linux main 9e644d8c8d06), Stage 2 1.0.0b23, Mesa 27.0.0-12.fc45.aurora; displays: card1-eDP-1 ; a 2 s sysfs sampler (PMP memory floor, agx_stats) ran alongside",
+ "publication": {
+  "host_label_normalized": true,
+  "measurements_unchanged": true,
+  "note": "host replaced by the device label; firmware is not a GPU firmware version: the runner at this suite revision took it from a Wi-Fi firmware line of the kernel log; the OS firmware is 27.2; the sampler named in notes read only the PMP memory floor status in this boot (agx_stats does not exist with drm/asahi)"
+ }
+}
