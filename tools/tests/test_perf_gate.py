@@ -94,6 +94,13 @@ class Clients:
     finish = check
 
 
+def noise_file(tmp_path, cases, warmup=300):
+    path = tmp_path / "noise.json"
+    path.write_text(json.dumps(dict(j700=dict(window=dict(gate.WINDOW, warmup_ms=warmup), settings=gate.settings(),
+                                              noise=cases))))
+    return path
+
+
 def run_gate(monkeypatch, tmp_path, time_of, blocks=4, noise=None):
     """Run the gate with `time_of(case, arm, n)` as the benchmark; n counts that arm's processes."""
     monkeypatch.setattr(gate.batch, "KernelJournal", Journal)
@@ -208,14 +215,36 @@ def test_two_different_failures_are_both_shown(crash, monkeypatch, tmp_path):
 
 
 def test_case_that_is_too_noisy_on_a_mac_is_left_out(monkeypatch, tmp_path):
-    noise = tmp_path / "noise.json"
-    noise.write_text(json.dumps(dict(j700={"rt-rays": 0.07, "vk-draws": 0.06})))
+    noise = noise_file(tmp_path, {"rt-rays": 0.07, "vk-draws": 0.06})
     verdict, cases, seen = run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)
     assert (verdict, cases["rt-rays"]["verdict"], cases["vk-draws"]["verdict"]) == ("PASS", "UNSTEADY", "SAME")
-    assert ("rt-rays", "A") not in seen and "too noisy on this Mac" in gate.table(dict(cases=cases))
+    assert (seen["rt-rays", "A"], seen["rt-rays", "B"]) == (1, 1) and "not timed, too noisy on this Mac" in gate.table(dict(cases=cases))
     # All cases left out is no answer.
-    noise.write_text(json.dumps(dict(j700={"rt-rays": 0.07, "vk-draws": 0.07})))
+    noise_file(tmp_path, {"rt-rays": 0.07, "vk-draws": 0.07})
     assert run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)[0] == "INCONCLUSIVE"
+
+
+def test_noise_from_another_warm_up_is_refused(monkeypatch, tmp_path):
+    with pytest.raises(gate.batch.Flag, match="calibrate j700 again"):
+        run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise_file(tmp_path, {}, warmup=1500))
+
+
+def test_left_out_case_still_has_to_work(monkeypatch, tmp_path):
+    noise = noise_file(tmp_path, {"rt-rays": 0.07})
+
+    def broken(case, arm, n):
+        if (case, arm) == ("rt-rays", "B"):
+            raise gate.batch.Regression("crashed")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, broken, noise=noise)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("FAIL", "BROKEN")
+
+    def hiccup(case, arm, n):  # A window without a finished submission is part of being too noisy.
+        if case == "rt-rays":
+            raise gate.batch.Flag("no submission finished")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, hiccup, noise=noise)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("PASS", "UNSTEADY")
 
 
 @pytest.mark.parametrize("skips", [1, 2])
@@ -237,15 +266,21 @@ def test_fast_cpus(tmp_path):
 
 
 def test_calibrate(tmp_path):
-    def write(name, sha, values):
+    def write(name, sha, values, warmup=300, settings=gate.settings()):
         path = tmp_path / name
         path.write_text(json.dumps(dict(board="j700", requested_sha=dict(A="a", B=sha),
+                                        window=dict(gate.WINDOW, warmup_ms=warmup), settings=settings,
                                         cases={"vk-draws": dict(blocks=values), "rt-rays": dict(verdict="SKIP")})))
         return path
     same = write("same.json", "a", [0.01, -0.01, 0.01, -0.01])
-    assert gate.calibrate([same]) == {"j700": {"vk-draws": pytest.approx(0.01, abs=1e-3)}}
+    assert gate.calibrate([same])["j700"] == dict(window=gate.WINDOW, settings=gate.settings(),
+                                                  noise={"vk-draws": pytest.approx(0.01, abs=1e-3)})
     with pytest.raises(ValueError):
         gate.calibrate([same, write("other.json", "b", [0.01] * 4)])
+    with pytest.raises(ValueError, match="warm-up"):
+        gate.calibrate([same, write("late.json", "a", [0.01] * 4, warmup=1500)])
+    with pytest.raises(ValueError, match="other cases"):
+        gate.calibrate([write("old.json", "a", [0.01] * 4, settings={})])
 
 
 def test_measure_reads_the_record(tmp_path, monkeypatch):
