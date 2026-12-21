@@ -59,7 +59,12 @@ def test_wide_band_still_reports_a_clear_change():
     (["SAME", "SLOWER"], [], "FAIL"),
     (["SAME", "SLOWER"], [("FLAG", "other GPU clients")], "INCONCLUSIVE"),
     (["SAME", "BROKEN"], [("FLAG", "other GPU clients")], "FAIL"),
-    (["SKIP", "NO DATA"], [], "INCONCLUSIVE"),
+    (["SAME", "SLOWER", "NO DATA"], [], "FAIL"),
+    (["SAME", "NO DATA"], [], "INCONCLUSIVE"),
+    (["SAME", "NOISY"], [], "INCONCLUSIVE"),
+    (["SAME", "FLAKY"], [], "INCONCLUSIVE"),
+    (["SAME", "UNREPEATED"], [], "INCONCLUSIVE"),
+    (["SKIP"], [], "INCONCLUSIVE"),
     ([], [], "INCONCLUSIVE")])
 def test_overall(verdicts, findings, expected):
     assert gate.overall({i: dict(verdict=v) for i, v in enumerate(verdicts)}, findings) == expected
@@ -137,7 +142,8 @@ def test_broken_and_missing_cases(monkeypatch, tmp_path):
             raise gate.batch.Regression("B vk-draws: exit 1")
         return 100
     verdict, cases, _ = run_gate(monkeypatch, tmp_path, flaky)
-    assert (verdict, cases["vk-draws"]["verdict"]) == ("PASS", "NO DATA")
+    assert (verdict, cases["vk-draws"]["verdict"]) == ("INCONCLUSIVE", "FLAKY")
+    assert "failed once" in gate.table(dict(cases=cases)) and "exit 1" in gate.table(dict(cases=cases))
 
     def unsupported(case, arm, n):
         if case == "rt-rays":
@@ -145,6 +151,21 @@ def test_broken_and_missing_cases(monkeypatch, tmp_path):
         return 100
     verdict, cases, _ = run_gate(monkeypatch, tmp_path, unsupported)
     assert (verdict, cases["rt-rays"]["verdict"]) == ("PASS", "SKIP")
+
+
+@pytest.mark.parametrize(("arm", "error", "verdicts"), [
+    ("A", gate.batch.Flag, ("INCONCLUSIVE", "UNREPEATED")),
+    ("B", gate.batch.Regression, ("FAIL", "BROKEN"))])
+def test_slowdown_survives_a_failed_repeat(arm, error, verdicts, monkeypatch, tmp_path):
+    def time_of(case, a, n):
+        if (case, a) == ("rt-rays", arm) and n > 8:
+            raise error("lost")
+        return 130 if (case, a) == ("rt-rays", "B") else 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
+    assert (verdict, cases["rt-rays"]["verdict"]) == verdicts
+    assert "lost" in gate.table(dict(cases=cases))
+    if arm == "A":
+        assert "+30.0%" in gate.table(dict(cases=cases))
 
 
 @pytest.mark.parametrize("skips", [1, 2])

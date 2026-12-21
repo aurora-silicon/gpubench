@@ -45,6 +45,10 @@ class Skip(Exception):
     """The driver does not offer what the case needs."""
 
 
+class Flaky(Exception):
+    """The candidate failed once and then worked."""
+
+
 def fast_cpus(root=Path("/sys/devices/system/cpu")):
     """The CPUs with the highest capacity (the P cores), or [] if unknown."""
     capacity = {int(p.parent.name[3:]): int(p.read_text()) for p in root.glob("cpu[0-9]*/cpu_capacity")}
@@ -152,6 +156,8 @@ class Run:
             self.dropped[case[0]] = ("BROKEN", f"the candidate skips it: {exc}") if lost else ("SKIP", str(exc))
         except batch.Regression as exc:
             self.dropped[case[0]] = ("BROKEN", str(exc))
+        except Flaky as exc:
+            self.dropped[case[0]] = ("FLAKY", str(exc))
         except batch.BudgetExpired:
             raise
         except batch.Flag as exc:
@@ -165,7 +171,7 @@ class Run:
             return self.step(case, "B")
         except batch.Regression as exc:
             self.step(case, "B")
-            raise batch.Flag(f"failed once, then worked: {exc}") from exc
+            raise Flaky(f"failed once, then worked: {exc}") from exc
 
     def base_skips(self, case):
         try:
@@ -198,13 +204,13 @@ def gate(args, summary):
     run = Run(args, summary)
     results = summary["cases"] = {}
 
-    def publish(case, **extra):
+    def publish(case):
         name = case[0]
         if name in run.dropped:
             verdict, reason = run.dropped[name]
             results[name] = dict(verdict=verdict, reason=reason)
-        elif len(run.blocks.get(name, [])) >= 2:
-            results[name] = dict(judge(run.blocks[name], noise.get(name, 0.0)), **extra)
+        else:
+            results[name] = judge(run.blocks[name], noise.get(name, 0.0))
 
     try:
         with run.journal.observe("A", "identity"):
@@ -221,6 +227,10 @@ def gate(args, summary):
             again = results[case[0]]
             result, blocks = first[case[0]]
             if "change" not in again:
+                # Keep the slowdown that could not be repeated, unless the candidate broke outright.
+                if again["verdict"] != "BROKEN":
+                    results[case[0]] = dict(result, verdict="UNREPEATED",
+                                            reason=f"slower, and the repeat gave no result: {again['reason']}")
                 continue
             both = judge(blocks + run.blocks[case[0]], noise.get(case[0], 0.0))
             confirmed = again["verdict"] == "SLOWER" and both["verdict"] == "SLOWER"
@@ -233,13 +243,17 @@ def gate(args, summary):
 
 
 def overall(results, findings):
-    """FAIL needs a confirmed slowdown (or a candidate that breaks) on a quiet machine."""
-    verdicts = [r["verdict"] for r in results.values()]
-    if "BROKEN" in verdicts:
+    """FAIL needs a confirmed slowdown on a quiet machine, or a candidate that breaks.
+
+    PASS needs a clear answer from every case that the base supports.
+    """
+    verdicts = {r["verdict"] for r in results.values()}
+    if "BROKEN" in verdicts or ("SLOWER" in verdicts and not findings):
         return "FAIL"
-    if findings or not {"SAME", "FASTER", "SLOWER", "UNCONFIRMED"} & set(verdicts):
+    clear = {"SAME", "FASTER", "UNCONFIRMED"}
+    if findings or not verdicts & clear or verdicts - clear - {"SKIP"}:
         return "INCONCLUSIVE"
-    return "FAIL" if "SLOWER" in verdicts else "PASS"
+    return "PASS"
 
 
 def table(summary):
@@ -247,14 +261,16 @@ def table(summary):
     def time_(us):
         return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
     words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
-                 NOISY="too noisy to tell", BROKEN="**broken**", SKIP="not supported")
+                 NOISY="too noisy to tell", UNREPEATED="**slower, not repeated**", BROKEN="**broken**",
+                 FLAKY="**failed once**", SKIP="not supported")
+    reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
     lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
     for name, r in summary["cases"].items():
         if "change" in r:
             lines.append(f"| {name} | {time_(r['base_us'])} | {time_(r['head_us'])} | {r['change']:+.1%} | "
-                         f"±{r['band']:.1%} | {words[r['verdict']]} |")
+                         f"±{r['band']:.1%} | {words[r['verdict']]}{reason(r)} |")
         else:
-            lines.append(f"| {name} | | | | | {words.get(r['verdict'], 'no data')} |")
+            lines.append(f"| {name} | | | | | {words.get(r['verdict'], 'no data')}{reason(r)} |")
     return "\n".join(lines) + "\n"
 
 
