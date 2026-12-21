@@ -168,6 +168,26 @@ def test_slowdown_survives_a_failed_repeat(arm, error, verdicts, monkeypatch, tm
         assert "+30.0%" in gate.table(dict(cases=cases))
 
 
+def test_slowdown_survives_a_noisy_repeat(monkeypatch, tmp_path):
+    def time_of(case, arm, n):
+        if (case, arm) != ("rt-rays", "B"):
+            return 100
+        return 130 if n <= 8 else (100, 200)[(n - 1) // 2 % 2]  # Blocks disagree in the repeat.
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("INCONCLUSIVE", "UNREPEATED")
+    assert "too noisy" in gate.table(dict(cases=cases))
+
+
+@pytest.mark.parametrize(("bad", "expected"), [({3}, ("PASS", "SAME")), ({3, 4}, ("INCONCLUSIVE", "NO DATA"))])
+def test_unusable_numbers_are_measured_again(bad, expected, monkeypatch, tmp_path):
+    def time_of(case, arm, n):
+        if (case, arm) == ("rt-rays", "A") and n in bad:
+            raise gate.batch.Flag("A rt-rays: unexpected benchmark record")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
+    assert (verdict, cases["rt-rays"]["verdict"]) == expected
+
+
 @pytest.mark.parametrize("skips", [1, 2])
 def test_feature_only_the_candidate_lost(skips, monkeypatch, tmp_path):
     def lost(case, arm, n):

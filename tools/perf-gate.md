@@ -26,7 +26,8 @@ Ray tracing (five cases), Vulkan render and compute (six) and OpenGL (three), li
 - **Same conditions.** Base and head processes alternate in blocks of four, `ABBA` then `BAAB`, so a Mac that warms up slows both equally. All cases run once per round, which spreads each case over the whole run. Every process is pinned to the P cores.
 - **Noise band.** Each block gives one base-to-head change. The band is three standard errors of those changes, and at least 3 %. The standard error uses the spread in this run or the Mac's calibrated noise, whichever is larger.
 - **Confirmation.** A slowdown beyond the band is measured again with fresh processes. It fails the gate only if the repeat and both rounds together are also beyond the band. A crash or a wrong result fails the gate if it happens twice in a row. A single one makes the run inconclusive, and the table shows it.
-- **Quiet machine.** Another process using more than 1 % of the GPU, or a GPU fault in the kernel log, stops a slowdown from failing the PR. These checks and the build identity check come from [batch-gate.py](batch-gate.md).
+- **Quiet machine.** If another process uses more than 1 % of the GPU, a slowdown does not fail the PR and the run is inconclusive. A GPU fault in the kernel log counts as a failure of the case it happened in.
+- **Retries.** A process with unusable numbers, such as a window in which no submission finished, runs once more. `summary.json` lists these under `retries`. These checks and the build identity check come from [batch-gate.py](batch-gate.md).
 
 ## Noise per Mac
 

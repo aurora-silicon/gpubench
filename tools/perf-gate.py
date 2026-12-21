@@ -139,10 +139,20 @@ class Run:
         self.journal = batch.KernelJournal(summary["kernel_faults"])
         self.clients = batch.GpuClients(summary)
 
-    def step(self, case, arm):
+    def once(self, case, arm):
         self.clients.check(self.journal.last_arm, self.journal.last_step)
         with self.journal.observe(arm, case[0]):
             return measure(case, arm, self.bins[case[1]], self.envs[arm], self.out)
+
+    def step(self, case, arm):
+        """One process. Bad evidence, such as a window without a finished submission, is measured once more."""
+        try:
+            return self.once(case, arm)
+        except batch.BudgetExpired:
+            raise
+        except batch.Flag as exc:
+            self.summary.setdefault("retries", []).append(str(exc))
+            return self.once(case, arm)
 
     def block(self, case, order):
         """Add one block, or drop the case with the reason."""
@@ -226,16 +236,18 @@ def gate(args, summary):
             publish(case)
             again = results[case[0]]
             result, blocks = first[case[0]]
+            if again["verdict"] == "BROKEN":
+                continue
             if "change" not in again:
-                # Keep the slowdown that could not be repeated, unless the candidate broke outright.
-                if again["verdict"] != "BROKEN":
-                    results[case[0]] = dict(result, verdict="UNREPEATED",
-                                            reason=f"slower, and the repeat gave no result: {again['reason']}")
+                results[case[0]] = dict(result, verdict="UNREPEATED",
+                                        reason=f"the repeat gave no result: {again['reason']}")
                 continue
             both = judge(blocks + run.blocks[case[0]], noise.get(case[0], 0.0))
-            confirmed = again["verdict"] == "SLOWER" and both["verdict"] == "SLOWER"
-            results[case[0]] = dict(both, verdict="SLOWER" if confirmed else "UNCONFIRMED",
-                                    first_change=result["change"], second_change=again["change"])
+            results[case[0]] = dict(both, first_change=result["change"], second_change=again["change"])
+            if again["verdict"] in ("SAME", "FASTER"):
+                results[case[0]]["verdict"] = "UNCONFIRMED"
+            elif again["verdict"] == "NOISY" or both["verdict"] != "SLOWER":
+                results[case[0]].update(verdict="UNREPEATED", reason="the repeat was too noisy to tell")
     finally:
         run.journal.drain()
         run.clients.finish(run.journal.last_arm, run.journal.last_step)
@@ -261,7 +273,7 @@ def table(summary):
     def time_(us):
         return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
     words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
-                 NOISY="too noisy to tell", UNREPEATED="**slower, not repeated**", BROKEN="**broken**",
+                 NOISY="too noisy to tell", UNREPEATED="**slower, not confirmed**", BROKEN="**broken**",
                  FLAKY="**failed once**", SKIP="not supported")
     reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
     lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
