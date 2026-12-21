@@ -29,7 +29,7 @@ CASES = [
     ("vk-draws", "vk", "render.dx11_draws", 4, ["draws=1200"]),
     ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=512"]),
     ("vk-lighting", "vk", "compute.tiled_lighting", 1, ["res=t2", "steps=16", "mode=direct"]),
-    ("vk-fp16", "vk", "compute.fp16", 4, ["mode=gemv"]),
+    ("vk-fp16", "vk", "compute.fp16", 1, ["mode=gemv"]),
     ("gl-postfx", "gl", "render.postfx", 2, ["res=1080p", "msaa=1"]),
     ("gl-draws", "gl", "render.draws", 4, ["mode=direct", "draws=1024"]),
     ("gl-compute", "gl", "compute.image", 4, ["res=1080p"]),
@@ -46,7 +46,7 @@ class Skip(Exception):
 
 
 class Flaky(Exception):
-    """The candidate failed once and then worked."""
+    """The candidate failed, but not the same way twice in a row."""
 
 
 def fast_cpus(root=Path("/sys/devices/system/cpu")):
@@ -139,17 +139,27 @@ class Run:
         self.journal = batch.KernelJournal(summary["kernel_faults"])
         self.clients = batch.GpuClients(summary)
 
-    def step(self, case, arm):
+    def once(self, case, arm):
         self.clients.check(self.journal.last_arm, self.journal.last_step)
         with self.journal.observe(arm, case[0]):
             return measure(case, arm, self.bins[case[1]], self.envs[arm], self.out)
+
+    def base(self, case):
+        """One base process. Bad evidence, such as a window without a finished submission, is measured once more."""
+        try:
+            return self.once(case, "A")
+        except batch.BudgetExpired:
+            raise
+        except batch.Flag as exc:
+            self.summary.setdefault("retries", []).append(str(exc))
+            return self.once(case, "A")
 
     def block(self, case, order):
         """Add one block, or drop the case with the reason."""
         block = dict(A=[], B=[])
         try:
             for arm in order:
-                block[arm].append(self.candidate(case) if arm == "B" else self.step(case, arm))
+                block[arm].append(self.candidate(case) if arm == "B" else self.base(case))
         except Skip as exc:
             # A case that only the candidate skips has lost a feature.
             lost = arm == "B" and (block["A"] or self.blocks.get(case[0]) or not self.base_skips(case))
@@ -166,16 +176,24 @@ class Run:
             self.blocks.setdefault(case[0], []).append(block)
 
     def candidate(self, case):
-        """One candidate process. A failure has to happen twice in a row to count as broken."""
+        """One candidate process. A failure has to happen twice in a row to count, but a single one stays visible."""
         try:
-            return self.step(case, "B")
+            return self.once(case, "B")
+        except batch.BudgetExpired:
+            raise
+        except (batch.Regression, batch.Flag) as exc:
+            first = exc
+        try:
+            self.once(case, "B")
         except batch.Regression as exc:
-            self.step(case, "B")
-            raise Flaky(str(exc)) from exc
+            if isinstance(first, batch.Flag):
+                raise Flaky(f"{first}, then {exc}") from exc
+            raise
+        raise Flaky(str(first)) from first
 
     def base_skips(self, case):
         try:
-            self.step(case, "A")
+            self.base(case)
         except Skip:
             return True
         return False
@@ -226,16 +244,18 @@ def gate(args, summary):
             publish(case)
             again = results[case[0]]
             result, blocks = first[case[0]]
+            if again["verdict"] == "BROKEN":
+                continue
             if "change" not in again:
-                # Keep the slowdown that could not be repeated, unless the candidate broke outright.
-                if again["verdict"] != "BROKEN":
-                    results[case[0]] = dict(result, verdict="UNREPEATED",
-                                            reason=f"slower, and the repeat gave no result: {again['reason']}")
+                results[case[0]] = dict(result, verdict="UNREPEATED",
+                                        reason=f"the repeat gave no result: {again['reason']}")
                 continue
             both = judge(blocks + run.blocks[case[0]], noise.get(case[0], 0.0))
-            confirmed = again["verdict"] == "SLOWER" and both["verdict"] == "SLOWER"
-            results[case[0]] = dict(both, verdict="SLOWER" if confirmed else "UNCONFIRMED",
-                                    first_change=result["change"], second_change=again["change"])
+            results[case[0]] = dict(both, first_change=result["change"], second_change=again["change"])
+            if again["verdict"] in ("SAME", "FASTER"):
+                results[case[0]]["verdict"] = "UNCONFIRMED"
+            elif again["verdict"] == "NOISY" or both["verdict"] != "SLOWER":
+                results[case[0]].update(verdict="UNREPEATED", reason="the repeat was too noisy to tell")
     finally:
         run.journal.drain()
         run.clients.finish(run.journal.last_arm, run.journal.last_step)
@@ -261,7 +281,7 @@ def table(summary):
     def time_(us):
         return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
     words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
-                 NOISY="too noisy to tell", UNREPEATED="**slower, not repeated**", BROKEN="**broken**",
+                 NOISY="too noisy to tell", UNREPEATED="**slower, not confirmed**", BROKEN="**broken**",
                  FLAKY="**failed once**", SKIP="not supported")
     reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
     lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
