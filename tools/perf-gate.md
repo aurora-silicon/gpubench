@@ -38,6 +38,7 @@ python3 tools/perf-gate.py calibrate aa1/summary.json aa2/summary.json > tools/p
 ```
 
 - **M1 and M2 Macs need `--warmup-ms 1500`**, for these runs and for every other run. Their GPU slows down about half a second into a render load, by up to 40 %, and the default 300 ms warm-up measures across that step.
-- **Cases that stay too noisy on a Mac are left out there.** A case is too noisy if its calibrated noise alone gives a band above 10 %. The table names it.
+- **Cases that stay too noisy on a Mac are not timed there.** A case is too noisy if its calibrated noise alone gives a band above 10 %. It still runs once per build, and a head that breaks it fails. The table names it.
+- **Calibrate again after a change to a case or a warm-up.** The file stores what it was measured with. `calibrate` and `run` refuse a mismatch.
 
 The file covers only the boards you pass, so pass the runs of every board. A same-build run that ends in FAIL is a false alarm. Count those before making the gate required anywhere.

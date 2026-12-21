@@ -41,6 +41,11 @@ WIDEST = 0.10      # A wider noise band could hide a real slowdown.
 EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
 
 
+def settings():
+    """What each case runs. Its noise is only valid for exactly this."""
+    return {name: [test, depth, *params] for name, _, test, depth, params in CASES}
+
+
 class Skip(Exception):
     """The driver does not offer what the case needs."""
 
@@ -176,6 +181,13 @@ class Run:
         else:
             self.blocks.setdefault(case[0], []).append(block)
 
+    def smoke(self, case, sigma):
+        """Run a case that is too noisy to judge once per build. Only a candidate that breaks it counts."""
+        self.block(case, "AB")
+        self.blocks.pop(case[0], None)
+        if self.dropped.get(case[0], ("",))[0] not in ("BROKEN", "SKIP"):
+            self.dropped[case[0]] = ("UNSTEADY", f"{sigma:.0%} between blocks of the same build")
+
     def candidate(self, case):
         """One candidate process. A failure has to happen twice in a row to count, but a single one stays visible."""
         try:
@@ -218,16 +230,19 @@ class Run:
 
 
 def gate(args, summary):
-    noise = {}
-    if args.noise:
-        noise = json.loads(args.noise.read_text()).get(args.board, {})
     cases = [c for c in CASES if not args.case or c[0] in args.case]
     run = Run(args, summary)
     results = summary["cases"] = {}
+    summary["settings"] = settings()
+    noise = {}
+    known = json.loads(args.noise.read_text()).get(args.board) if args.noise else None
+    if known:
+        if (known["window"], known["settings"]) != (run.window, settings()):
+            raise batch.Flag(f"the noise file was measured with another warm-up or other cases, calibrate {args.board} again")
+        noise = known["noise"]
+    unsteady = {}
     if args.base[0] != args.candidate[0]:  # Same-build runs measure the noise of every case.
-        for name, sigma in noise.items():
-            if 3 * sigma / math.sqrt(args.blocks) > WIDEST:
-                run.dropped[name] = ("UNSTEADY", f"{sigma:.0%} between blocks of the same build")
+        unsteady = {c[0]: noise[c[0]] for c in cases if 3 * noise.get(c[0], 0) / math.sqrt(args.blocks) > WIDEST}
 
     def publish(case):
         name = case[0]
@@ -240,6 +255,9 @@ def gate(args, summary):
     try:
         with run.journal.observe("A", "identity"):
             run.identify()
+        for case in cases:
+            if case[0] in unsteady:
+                run.smoke(case, unsteady[case[0]])
         run.rounds(cases, args.blocks)
         for case in cases:
             publish(case)
@@ -289,7 +307,7 @@ def table(summary):
         return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
     words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
                  NOISY="too noisy to tell", UNREPEATED="**slower, not confirmed**", BROKEN="**broken**",
-                 FLAKY="**failed once**", SKIP="not supported", UNSTEADY="left out, too noisy on this Mac")
+                 FLAKY="**failed once**", SKIP="not supported", UNSTEADY="not timed, too noisy on this Mac")
     reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
     lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
     for name, r in summary["cases"].items():
@@ -302,18 +320,23 @@ def table(summary):
 
 
 def calibrate(paths):
-    """Per-case noise from same-build runs: {board: {case: block standard deviation}}."""
-    blocks = {}
+    """Per-case noise from same-build runs: the standard deviation of a block's change, and what it was measured with."""
+    blocks, windows = {}, {}
     for path in paths:
         summary = json.loads(path.read_text())
+        if summary.get("settings") != settings():
+            raise ValueError(f"{path}: measured with other cases than today's")
+        if windows.setdefault(summary["board"], summary["window"]) != summary["window"]:
+            raise ValueError(f"{path}: other warm-up or run length than the runs before it")
         if len(set(summary["requested_sha"].values())) != 1:
             raise ValueError(f"{path}: noise needs two copies of the same build")
         for name, r in summary["cases"].items():
             blocks.setdefault(summary["board"], {}).setdefault(name, []).extend(
                 math.log1p(c) for c in r.get("blocks", []))
     # The true mean of a same-build change is zero, so a run's own offset counts as noise.
-    return {board: {name: round(math.sqrt(sum(c * c for c in v) / len(v)), 4)
-                    for name, v in sorted(cases.items()) if len(v) >= 4}
+    return {board: dict(window=windows[board], settings=settings(),
+                        noise={name: round(math.sqrt(sum(c * c for c in v) / len(v)), 4)
+                               for name, v in sorted(cases.items()) if len(v) >= 4})
             for board, cases in sorted(blocks.items())}
 
 
