@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Compare the speed of two staged Mesa builds on one Mac. See perf-gate.md."""
+import argparse
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import signal
+from statistics import median, stdev
+import sys
+import time
+
+_spec = importlib.util.spec_from_file_location("batch_gate", Path(__file__).with_name("batch-gate.py"))
+batch = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(batch)
+
+# (id, executor, test, depth, params). Every case reports us_per_submit.
+CASES = [
+    ("rt-frame-query", "rt-vk", "rt.frame", 1, ["kind=dynamic"]),
+    ("rt-frame-pipeline", "rt-vk", "rt.frame", 1, ["kind=pipeline"]),
+    ("rt-cull", "rt-vk", "rt.rayflags", 1, ["kind=opaque_cull_back"]),
+    ("rt-first-hit", "rt-vk", "rt.rayflags", 1, ["kind=opaque_first_cull_back"]),
+    ("rt-rays", "rt-vk", "rt.rays", 1, ["kind=incoherent"]),
+    ("vk-postfx", "vk", "render.postfx", 1, ["res=1080p", "msaa=4"]),
+    ("vk-gbuffer", "vk", "render.gbuf_opaque", 2, ["res=t2", "passes=6", "draws=240"]),
+    ("vk-draws", "vk", "render.dx11_draws", 4, ["draws=1200"]),
+    ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=512"]),
+    ("vk-lighting", "vk", "compute.tiled_lighting", 1, ["res=t2", "steps=16", "mode=direct"]),
+    ("vk-fp16", "vk", "compute.fp16", 4, ["mode=gemv"]),
+    ("gl-postfx", "gl", "render.postfx", 2, ["res=1080p", "msaa=1"]),
+    ("gl-draws", "gl", "render.draws", 4, ["mode=direct", "draws=1024"]),
+    ("gl-compute", "gl", "compute.image", 4, ["res=1080p"]),
+]
+ORDERS = ("ABBA", "BAAB")
+WINDOW = dict(warmup_ms=300, runs=3, run_ms=300)
+FLOOR = 0.03       # Changes below this never fail.
+WIDEST = 0.10      # A wider noise band could hide a real slowdown.
+EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
+
+
+class Skip(Exception):
+    """The driver does not offer what the case needs."""
+
+
+class Flaky(Exception):
+    """The candidate failed once and then worked."""
+
+
+def fast_cpus(root=Path("/sys/devices/system/cpu")):
+    """The CPUs with the highest capacity (the P cores), or [] if unknown."""
+    capacity = {int(p.parent.name[3:]): int(p.read_text()) for p in root.glob("cpu[0-9]*/cpu_capacity")}
+    return sorted(cpu for cpu, c in capacity.items() if c == max(capacity.values()))
+
+
+def machine_state():
+    def read(path):
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return None
+    sys_ = Path("/sys")
+    supplies = {p.name: {k: read(p / k) for k in ("type", "online", "status", "capacity") if (p / k).exists()}
+                for p in sorted(sys_.glob("class/power_supply/*"))}
+    temps = [int(t) / 1000 for t in map(read, sys_.glob("class/hwmon/hwmon*/temp*_input")) if t and t.isdigit()]
+    return dict(governor=read(sys_ / "devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+                power=supplies, hottest_c=max(temps, default=None), load=os.getloadavg()[0])
+
+
+def measure(case, arm, exe, env, out):
+    name, _, test, depth, params = case
+    cmd = [str(exe), "--test", test, "--depths", str(depth), "--timestamps", "off"]
+    for key, value in WINDOW.items():
+        cmd += ["--" + key.replace("_", "-"), str(value)]
+    for param in params:
+        cmd += ["--param", param]
+    try:
+        result = batch.execute(cmd, env, out / "executors.log", timeout=60)
+        record = json.loads(result.stdout)
+    except batch.subprocess.TimeoutExpired as exc:
+        raise batch.arm_error(arm, f"{arm} {name}: no result after 60 s") from exc
+    except ValueError as exc:
+        raise batch.arm_error(arm, f"{arm} {name}: no valid JSON (exit {result.returncode})") from exc
+    with (out / "rows.jsonl").open("a") as f:
+        print(json.dumps(dict(arm=arm, case=name, record=record)), file=f)
+    if record.get("status") == "skip":
+        raise Skip(record.get("reason") or record.get("error") or "not supported")
+    if result.returncode or record.get("status") != "ok" or record.get("check", {}).get("valid") is False:
+        raise batch.arm_error(arm, f"{arm} {name}: {record.get('error') or record.get('status')} "
+                                   f"(exit {result.returncode})")
+    metric = record["metrics"]["us_per_submit"]
+    if (record["test"] != test or record["depth"] != depth or metric["unit"] != "us" or
+            metric["n"] != WINDOW["runs"] or any(record[k] != v for k, v in WINDOW.items()) or
+            not math.isfinite(metric["median"]) or metric["median"] <= 0):
+        raise batch.Flag(f"{arm} {name}: unexpected benchmark record")
+    return metric["median"]
+
+
+def block_change(block):
+    """Log ratio of candidate to base time in one ABBA or BAAB block. A linear drift cancels."""
+    return sum(math.log(b) for b in block["B"]) / 2 - sum(math.log(a) for a in block["A"]) / 2
+
+
+def judge(blocks, noise=0.0):
+    """Judge one case. `noise` is the Mac's calibrated standard deviation of a block's change.
+
+    A few blocks can agree by chance, so the calibrated noise is a lower limit
+    for the standard error. The band is three standard errors, at least FLOOR.
+    """
+    changes = [block_change(b) for b in blocks]
+    sigma = max(stdev(changes), noise)
+    band = max(FLOOR, 3 * sigma / math.sqrt(len(changes)))
+    change = median(changes)
+    if change > band:
+        verdict = "SLOWER"
+    elif change < -band:
+        verdict = "FASTER"
+    elif band > WIDEST:
+        verdict = "NOISY"
+    else:
+        verdict = "SAME"
+    # Geometric means: both arms see the same share of a drift, so their ratio stays the change.
+    samples = {arm: math.exp(sum(math.log(x) for b in blocks for x in b[arm]) / (2 * len(blocks))) for arm in "AB"}
+    return dict(verdict=verdict, base_us=samples["A"], head_us=samples["B"], change=math.expm1(change),
+                band=band, sigma=sigma, blocks=[math.expm1(c) for c in changes])
+
+
+class Run:
+    def __init__(self, args, summary):
+        self.out = args.out.resolve()
+        self.envs = {arm: batch.environment(pair[1]) for arm, pair in (("A", args.base), ("B", args.candidate))}
+        self.shas = dict(A=args.base[0], B=args.candidate[0])
+        self.bins = {api: args.bin.resolve() / f"gpubench-{api}" for api in ("gl", "vk", "rt-vk")}
+        self.summary = summary
+        self.blocks, self.dropped = {}, {}
+        summary["executors_sha256"] = {api: batch.digest(exe) for api, exe in self.bins.items()}
+        self.journal = batch.KernelJournal(summary["kernel_faults"])
+        self.clients = batch.GpuClients(summary)
+
+    def step(self, case, arm):
+        self.clients.check(self.journal.last_arm, self.journal.last_step)
+        with self.journal.observe(arm, case[0]):
+            return measure(case, arm, self.bins[case[1]], self.envs[arm], self.out)
+
+    def block(self, case, order):
+        """Add one block, or drop the case with the reason."""
+        block = dict(A=[], B=[])
+        try:
+            for arm in order:
+                block[arm].append(self.candidate(case) if arm == "B" else self.step(case, arm))
+        except Skip as exc:
+            # A case that only the candidate skips has lost a feature.
+            lost = arm == "B" and (block["A"] or self.blocks.get(case[0]) or not self.base_skips(case))
+            self.dropped[case[0]] = ("BROKEN", f"the candidate skips it: {exc}") if lost else ("SKIP", str(exc))
+        except batch.Regression as exc:
+            self.dropped[case[0]] = ("BROKEN", str(exc))
+        except Flaky as exc:
+            self.dropped[case[0]] = ("FLAKY", str(exc))
+        except batch.BudgetExpired:
+            raise
+        except batch.Flag as exc:
+            self.dropped[case[0]] = ("NO DATA", str(exc))
+        else:
+            self.blocks.setdefault(case[0], []).append(block)
+
+    def candidate(self, case):
+        """One candidate process. A failure has to happen twice in a row to count as broken."""
+        try:
+            return self.step(case, "B")
+        except batch.Regression as exc:
+            self.step(case, "B")
+            raise Flaky(str(exc)) from exc
+
+    def base_skips(self, case):
+        try:
+            self.step(case, "A")
+        except Skip:
+            return True
+        return False
+
+    def identify(self):
+        found = self.summary["identity"] = {}
+        for arm in "AB":
+            found[arm] = {api: batch.info(self.bins[api], api, self.envs[arm], self.shas[arm],
+                                          self.out / "executors.log", arm) for api in ("gl", "vk")}
+        if found["A"]["vk"]["device_name"] != found["B"]["vk"]["device_name"]:
+            raise batch.Flag("the two builds report different GPUs")
+        self.summary["gpu"] = found["A"]["vk"]["device_name"]
+
+    def rounds(self, cases, count, start=0):
+        for i in range(start, start + count):
+            for case in cases:
+                if case[0] not in self.dropped:
+                    self.block(case, ORDERS[i % 2])
+
+
+def gate(args, summary):
+    noise = {}
+    if args.noise:
+        noise = json.loads(args.noise.read_text()).get(args.board, {})
+    cases = [c for c in CASES if not args.case or c[0] in args.case]
+    run = Run(args, summary)
+    results = summary["cases"] = {}
+
+    def publish(case):
+        name = case[0]
+        if name in run.dropped:
+            verdict, reason = run.dropped[name]
+            results[name] = dict(verdict=verdict, reason=reason)
+        else:
+            results[name] = judge(run.blocks[name], noise.get(name, 0.0))
+
+    try:
+        with run.journal.observe("A", "identity"):
+            run.identify()
+        run.rounds(cases, args.blocks)
+        for case in cases:
+            publish(case)
+        # A slowdown has to show up again in fresh processes before it counts.
+        suspects = [c for c in cases if results.get(c[0], {}).get("verdict") == "SLOWER"]
+        first = {c[0]: (results[c[0]], run.blocks.pop(c[0])) for c in suspects}
+        run.rounds(suspects, args.blocks, start=args.blocks)
+        for case in suspects:
+            publish(case)
+            again = results[case[0]]
+            result, blocks = first[case[0]]
+            if "change" not in again:
+                # Keep the slowdown that could not be repeated, unless the candidate broke outright.
+                if again["verdict"] != "BROKEN":
+                    results[case[0]] = dict(result, verdict="UNREPEATED",
+                                            reason=f"slower, and the repeat gave no result: {again['reason']}")
+                continue
+            both = judge(blocks + run.blocks[case[0]], noise.get(case[0], 0.0))
+            confirmed = again["verdict"] == "SLOWER" and both["verdict"] == "SLOWER"
+            results[case[0]] = dict(both, verdict="SLOWER" if confirmed else "UNCONFIRMED",
+                                    first_change=result["change"], second_change=again["change"])
+    finally:
+        run.journal.drain()
+        run.clients.finish(run.journal.last_arm, run.journal.last_step)
+    return overall(results, summary["findings"])
+
+
+def overall(results, findings):
+    """FAIL needs a confirmed slowdown on a quiet machine, or a candidate that breaks.
+
+    PASS needs a clear answer from every case that the base supports.
+    """
+    verdicts = {r["verdict"] for r in results.values()}
+    if "BROKEN" in verdicts or ("SLOWER" in verdicts and not findings):
+        return "FAIL"
+    clear = {"SAME", "FASTER", "UNCONFIRMED"}
+    if findings or not verdicts & clear or verdicts - clear - {"SKIP"}:
+        return "INCONCLUSIVE"
+    return "PASS"
+
+
+def table(summary):
+    """Markdown rows for one Mac."""
+    def time_(us):
+        return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
+    words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
+                 NOISY="too noisy to tell", UNREPEATED="**slower, not repeated**", BROKEN="**broken**",
+                 FLAKY="**failed once**", SKIP="not supported")
+    reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
+    lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
+    for name, r in summary["cases"].items():
+        if "change" in r:
+            lines.append(f"| {name} | {time_(r['base_us'])} | {time_(r['head_us'])} | {r['change']:+.1%} | "
+                         f"±{r['band']:.1%} | {words[r['verdict']]}{reason(r)} |")
+        else:
+            lines.append(f"| {name} | | | | | {words.get(r['verdict'], 'no data')}{reason(r)} |")
+    return "\n".join(lines) + "\n"
+
+
+def calibrate(paths):
+    """Per-case noise from same-build runs: {board: {case: block standard deviation}}."""
+    blocks = {}
+    for path in paths:
+        summary = json.loads(path.read_text())
+        if len(set(summary["requested_sha"].values())) != 1:
+            raise ValueError(f"{path}: noise needs two copies of the same build")
+        for name, r in summary["cases"].items():
+            blocks.setdefault(summary["board"], {}).setdefault(name, []).extend(
+                math.log1p(c) for c in r.get("blocks", []))
+    # The true mean of a same-build change is zero, so a run's own offset counts as noise.
+    return {board: {name: round(math.sqrt(sum(c * c for c in v) / len(v)), 4)
+                    for name, v in sorted(cases.items()) if len(v) >= 4}
+            for board, cases in sorted(blocks.items())}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="measure base against candidate on this Mac")
+    for option in ("--base", "--candidate"):
+        r.add_argument(option, nargs=2, metavar=("MESA_SHA", "ENV_JSON"), required=True)
+    r.add_argument("--bin", type=Path, required=True)
+    r.add_argument("--out", type=Path, required=True, help="new evidence directory")
+    r.add_argument("--board", required=True, help="key of this Mac in the noise file, e.g. j700")
+    r.add_argument("--noise", type=Path, help="noise file written by the calibrate command")
+    r.add_argument("--blocks", type=int, default=4, help="blocks of four processes per case (default 4)")
+    r.add_argument("--case", action="append", choices=[c[0] for c in CASES], help="only this case (repeatable)")
+    r.add_argument("--budget-s", type=int, default=1500)
+    c = sub.add_parser("calibrate", help="print the noise file for same-build runs")
+    c.add_argument("summaries", type=Path, nargs="+")
+    t = sub.add_parser("table", help="print the table of a finished run")
+    t.add_argument("summary", type=Path)
+    args = p.parse_args()
+    if args.command == "calibrate":
+        print(json.dumps(calibrate(args.summaries), indent=2))
+        return 0
+    if args.command == "table":
+        print(table(json.loads(args.summary.read_text())), end="")
+        return 0
+    if args.blocks < 2:
+        p.error("--blocks must be at least 2")
+
+    args.out.mkdir()
+    cpus = fast_cpus()
+    if cpus:
+        os.sched_setaffinity(0, cpus)  # Inherited by every benchmark process.
+    started = time.monotonic()
+    summary = dict(schema="gpubench-perf-gate/1", board=args.board, kernel=platform.release(),
+                   requested_sha=dict(A=args.base[0], B=args.candidate[0]), cpus=cpus, before=machine_state(),
+                   cases={}, findings=[], kernel_faults=[])
+
+    def deadline(signum, frame):
+        raise batch.BudgetExpired(f"the gate hit its {args.budget_s} s budget")
+
+    signal.signal(signal.SIGALRM, deadline)
+    signal.alarm(args.budget_s)
+    try:
+        verdict = gate(args, summary)
+    except Exception as exc:
+        verdict = "FAIL" if isinstance(exc, batch.Regression) else "INCONCLUSIVE"
+        summary["findings"].append((verdict, str(exc) or type(exc).__name__))
+    finally:
+        signal.alarm(0)
+    summary.update(verdict=verdict, after=machine_state(), elapsed_s=round(time.monotonic() - started, 1))
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(f"{verdict} ({summary.get('gpu', 'unknown GPU')}, {summary['elapsed_s']} s)")
+    print(table(summary), end="")
+    for level, message in summary["findings"]:
+        print(f"{level}: {message}")
+    return EXIT[verdict]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

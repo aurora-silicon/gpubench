@@ -1,0 +1,39 @@
+# Mesa performance gate
+
+`perf-gate.py` tells whether a Mesa change makes a Mac slower. It runs 14 short cases with two staged Mesa builds, the PR's merge base and its head, on the same boot, and compares the time per submission.
+
+```sh
+python3 tools/perf-gate.py run --base "$BASE_SHA" base.json --candidate "$HEAD_SHA" head.json \
+  --bin build/bin --board j700 --noise tools/perf-gate-noise.json --out run1
+```
+
+`base.json` and `head.json` hold the environment of each staged build, as described in [fleet-gate.md](fleet-gate.md#kit-and-staging). A run takes about 5 minutes. A slowdown adds a repeat of the cases concerned.
+
+| exit | verdict | meaning |
+|--:|---|---|
+| 0 | PASS | every case the base supports gave a clear answer, and none is a confirmed slowdown |
+| 1 | FAIL | a confirmed slowdown, or a case that works on the base and breaks on the head |
+| 2 | INCONCLUSIVE | the machine was not quiet, or a case has no clear answer: no data, too noisy, one failure that did not repeat, or a slowdown that could not be repeated. The table gives the reason. Run it again. |
+
+`run1/summary.json` holds the numbers, `run1/rows.jsonl` every benchmark record. `perf-gate.py table run1/summary.json` prints the Markdown table.
+
+## Cases
+
+Ray tracing (five cases), Vulkan render and compute (six) and OpenGL (three), listed at the top of `perf-gate.py`. `vk-draws` and `gl-draws` keep several submissions in flight and are limited by the driver's CPU work; the rest are limited by the GPU. A case the base does not support is left out. A case that only the head skips counts as broken.
+
+## How it decides
+
+- **Same conditions.** Base and head processes alternate in blocks of four, `ABBA` then `BAAB`, so a Mac that warms up slows both equally. All cases run once per round, which spreads each case over the whole run. Every process is pinned to the P cores.
+- **Noise band.** Each block gives one base-to-head change. The band is three standard errors of those changes, and at least 3 %. The standard error uses the spread in this run or the Mac's calibrated noise, whichever is larger.
+- **Confirmation.** A slowdown beyond the band is measured again with fresh processes. It fails the gate only if the repeat and both rounds together are also beyond the band. A crash or a wrong result fails the gate if it happens twice in a row. A single one makes the run inconclusive, and the table shows it.
+- **Quiet machine.** Another process using more than 1 % of the GPU, or a GPU fault in the kernel log, stops a slowdown from failing the PR. These checks and the build identity check come from [batch-gate.py](batch-gate.md).
+
+## Noise per Mac
+
+Run the gate with two copies of the same build in two directories, at least twice, and turn the results into the noise file:
+
+```sh
+python3 tools/perf-gate.py calibrate aa1/summary.json aa2/summary.json > tools/perf-gate-noise.json
+```
+
+The file covers only the boards you pass, so pass the runs of every board. A same-build run that ends in FAIL is a false alarm. Count those before making the gate required anywhere.

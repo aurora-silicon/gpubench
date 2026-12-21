@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: GPL-2.0-only
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import random
+import subprocess
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("perf_gate", Path(__file__).parents[1] / "perf-gate.py")
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+
+
+def blocks(change, noise=0.002, count=4, drift=0.0, seed=1):
+    """Synthetic blocks; `drift` is the shared slowdown per process."""
+    rng, out, k = random.Random(seed), [], 0
+    for i in range(count):
+        block = dict(A=[], B=[])
+        for arm in gate.ORDERS[i % 2]:
+            slower = change if arm == "B" else 0
+            block[arm].append(1000 * math.exp(rng.gauss(0, noise) + drift * k) * (1 + slower))
+            k += 1
+        out.append(block)
+    return out
+
+
+@pytest.mark.parametrize(("change", "expected"), [
+    (0.0, "SAME"), (0.02, "SAME"), (0.05, "SLOWER"), (-0.05, "FASTER"), (-0.5, "FASTER")])
+def test_verdict(change, expected):
+    assert gate.judge(blocks(change))["verdict"] == expected
+
+
+def test_shared_drift_cancels():
+    result = gate.judge(blocks(0.0, noise=0.0, drift=0.02))
+    assert result["change"] == pytest.approx(0, abs=1e-9)
+    assert result["base_us"] == pytest.approx(result["head_us"])
+
+
+def test_calibrated_noise_widens_the_band():
+    quiet = blocks(0.05, noise=0.0)
+    assert gate.judge(quiet)["verdict"] == "SLOWER"
+    assert gate.judge(quiet, noise=0.05)["verdict"] == "SAME"
+    assert gate.judge(quiet, noise=0.10)["verdict"] == "NOISY"
+
+
+def test_wide_band_still_reports_a_clear_change():
+    # From a J700: the first block ran before the Mac was warm.
+    wide = [dict(A=[1.0, 1.0], B=[r, r]) for r in (0.414, 0.482, 0.480, 0.481)]
+    result = gate.judge(wide)
+    assert result["band"] > gate.WIDEST and result["verdict"] == "FASTER"
+
+
+@pytest.mark.parametrize(("verdicts", "findings", "expected"), [
+    (["SAME", "FASTER", "SKIP"], [], "PASS"),
+    (["SAME", "UNCONFIRMED"], [], "PASS"),
+    (["SAME", "SLOWER"], [], "FAIL"),
+    (["SAME", "SLOWER"], [("FLAG", "other GPU clients")], "INCONCLUSIVE"),
+    (["SAME", "BROKEN"], [("FLAG", "other GPU clients")], "FAIL"),
+    (["SAME", "SLOWER", "NO DATA"], [], "FAIL"),
+    (["SAME", "NO DATA"], [], "INCONCLUSIVE"),
+    (["SAME", "NOISY"], [], "INCONCLUSIVE"),
+    (["SAME", "FLAKY"], [], "INCONCLUSIVE"),
+    (["SAME", "UNREPEATED"], [], "INCONCLUSIVE"),
+    (["SKIP"], [], "INCONCLUSIVE"),
+    ([], [], "INCONCLUSIVE")])
+def test_overall(verdicts, findings, expected):
+    assert gate.overall({i: dict(verdict=v) for i, v in enumerate(verdicts)}, findings) == expected
+
+
+class Journal:
+    last_arm = last_step = None
+
+    def __init__(self, evidence):
+        pass
+
+    def observe(self, arm, step):
+        from contextlib import nullcontext
+        return nullcontext()
+
+    def drain(self):
+        pass
+
+
+class Clients:
+    def __init__(self, summary):
+        pass
+
+    def check(self, arm, step):
+        pass
+
+    finish = check
+
+
+def run_gate(monkeypatch, tmp_path, time_of, blocks=4, noise=None):
+    """Run the gate with `time_of(case, arm, n)` as the benchmark; n counts that arm's processes."""
+    monkeypatch.setattr(gate.batch, "KernelJournal", Journal)
+    monkeypatch.setattr(gate.batch, "GpuClients", Clients)
+    monkeypatch.setattr(gate.batch, "environment", lambda path: {})
+    monkeypatch.setattr(gate.batch, "digest", lambda path: "0")
+    monkeypatch.setattr(gate.Run, "identify", lambda self: None)
+    seen = {}
+
+    def measure(case, arm, exe, env, out):
+        n = seen[case[0], arm] = seen.get((case[0], arm), 0) + 1
+        return time_of(case[0], arm, n)
+
+    monkeypatch.setattr(gate, "measure", measure)
+    args = gate.argparse.Namespace(base=("a", ""), candidate=("b", ""), bin=tmp_path, out=tmp_path, board="j700",
+                                   noise=None, blocks=blocks, case=["vk-draws", "rt-rays"])
+    summary = dict(findings=[], kernel_faults=[])
+    return gate.gate(args, summary), summary["cases"], seen
+
+
+def test_slowdown_is_confirmed(monkeypatch, tmp_path):
+    verdict, cases, seen = run_gate(monkeypatch, tmp_path,
+                                    lambda case, arm, n: 110 if (case, arm) == ("vk-draws", "B") else 100)
+    assert verdict == "FAIL"
+    assert cases["vk-draws"]["verdict"] == "SLOWER" and cases["rt-rays"]["verdict"] == "SAME"
+    assert seen["vk-draws", "B"] == 16 and seen["rt-rays", "B"] == 8  # Only the suspect ran again.
+
+
+def test_one_off_slowdown_does_not_fail(monkeypatch, tmp_path):
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path,
+                                 lambda case, arm, n: 110 if (case, arm) == ("vk-draws", "B") and n <= 8 else 100)
+    assert verdict == "PASS"
+    assert cases["vk-draws"]["verdict"] == "UNCONFIRMED"
+
+
+def test_broken_and_missing_cases(monkeypatch, tmp_path):
+    def candidate_crash(case, arm, n):
+        if (case, arm) == ("vk-draws", "B"):
+            raise gate.batch.Regression("B vk-draws: exit 1")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, candidate_crash)
+    assert (verdict, cases["vk-draws"]["verdict"]) == ("FAIL", "BROKEN")
+
+    def flaky(case, arm, n):
+        if (case, arm, n) == ("vk-draws", "B", 3):
+            raise gate.batch.Regression("B vk-draws: exit 1")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, flaky)
+    assert (verdict, cases["vk-draws"]["verdict"]) == ("INCONCLUSIVE", "FLAKY")
+    assert "failed once" in gate.table(dict(cases=cases)) and "exit 1" in gate.table(dict(cases=cases))
+
+    def unsupported(case, arm, n):
+        if case == "rt-rays":
+            raise gate.Skip("no ray tracing")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, unsupported)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("PASS", "SKIP")
+
+
+@pytest.mark.parametrize(("arm", "error", "verdicts"), [
+    ("A", gate.batch.Flag, ("INCONCLUSIVE", "UNREPEATED")),
+    ("B", gate.batch.Regression, ("FAIL", "BROKEN"))])
+def test_slowdown_survives_a_failed_repeat(arm, error, verdicts, monkeypatch, tmp_path):
+    def time_of(case, a, n):
+        if (case, a) == ("rt-rays", arm) and n > 8:
+            raise error("lost")
+        return 130 if (case, a) == ("rt-rays", "B") else 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
+    assert (verdict, cases["rt-rays"]["verdict"]) == verdicts
+    assert "lost" in gate.table(dict(cases=cases))
+    if arm == "A":
+        assert "+30.0%" in gate.table(dict(cases=cases))
+
+
+@pytest.mark.parametrize("skips", [1, 2])
+def test_feature_only_the_candidate_lost(skips, monkeypatch, tmp_path):
+    def lost(case, arm, n):
+        if (case, arm) == ("rt-rays", "B"):
+            raise gate.Skip("no ray tracing")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, lost, blocks=skips + 1)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("FAIL", "BROKEN")
+
+
+def test_fast_cpus(tmp_path):
+    for cpu, capacity in enumerate([1024, 426, 426, 1024]):
+        (tmp_path / f"cpu{cpu}").mkdir()
+        (tmp_path / f"cpu{cpu}/cpu_capacity").write_text(f"{capacity}\n")
+    assert gate.fast_cpus(tmp_path) == [0, 3]
+    assert gate.fast_cpus(tmp_path / "none") == []
+
+
+def test_calibrate(tmp_path):
+    def write(name, sha, values):
+        path = tmp_path / name
+        path.write_text(json.dumps(dict(board="j700", requested_sha=dict(A="a", B=sha),
+                                        cases={"vk-draws": dict(blocks=values), "rt-rays": dict(verdict="SKIP")})))
+        return path
+    same = write("same.json", "a", [0.01, -0.01, 0.01, -0.01])
+    assert gate.calibrate([same]) == {"j700": {"vk-draws": pytest.approx(0.01, abs=1e-3)}}
+    with pytest.raises(ValueError):
+        gate.calibrate([same, write("other.json", "b", [0.01] * 4)])
+
+
+def test_measure_reads_the_record(tmp_path, monkeypatch):
+    case = next(c for c in gate.CASES if c[0] == "rt-frame-query")
+    record = dict(test=case[2], depth=case[3], status="ok", check=dict(valid=True), **gate.WINDOW,
+                  metrics=dict(us_per_submit=dict(unit="us", median=17000.0, n=gate.WINDOW["runs"])))
+
+    def respond(code=0, **changes):
+        monkeypatch.setattr(gate.batch, "execute", lambda *a, **k: subprocess.CompletedProcess(
+            [], code, json.dumps(dict(record, **changes))))
+        return gate.measure(case, "B", "exe", dict(os.environ), tmp_path)
+
+    assert respond() == 17000.0
+    with pytest.raises(gate.batch.Regression):
+        respond(check=dict(valid=False))
+    with pytest.raises(gate.batch.Regression):
+        respond(code=1, status="fail")
+    with pytest.raises(gate.Skip):
+        respond(status="skip", reason="no ray tracing")
+    with pytest.raises(gate.batch.Flag):
+        respond(depth=9)
+
+
+def test_table_has_every_case():
+    summary = dict(cases=dict(
+        a=gate.judge([dict(A=[2000, 2000], B=[2200, 2200])] * 2), b=dict(verdict="SKIP", reason="x"), c=dict(verdict="NO DATA", reason="x")))
+    text = gate.table(summary)
+    assert "| a | 2.00 ms | 2.20 ms | +10.0% |" in text and "not supported" in text and "no data" in text
