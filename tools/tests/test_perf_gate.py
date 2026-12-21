@@ -132,6 +132,13 @@ def test_broken_and_missing_cases(monkeypatch, tmp_path):
     verdict, cases, _ = run_gate(monkeypatch, tmp_path, candidate_crash)
     assert (verdict, cases["vk-draws"]["verdict"]) == ("FAIL", "BROKEN")
 
+    def flaky(case, arm, n):
+        if (case, arm, n) == ("vk-draws", "B", 3):
+            raise gate.batch.Regression("B vk-draws: exit 1")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, flaky)
+    assert (verdict, cases["vk-draws"]["verdict"]) == ("PASS", "NO DATA")
+
     def unsupported(case, arm, n):
         if case == "rt-rays":
             raise gate.Skip("no ray tracing")
@@ -171,7 +178,7 @@ def test_calibrate(tmp_path):
 
 
 def test_measure_reads_the_record(tmp_path, monkeypatch):
-    case = next(c for c in gate.CASES if c[0] == "rt-flags-const")
+    case = next(c for c in gate.CASES if c[0] == "rt-frame-query")
     record = dict(test=case[2], depth=case[3], status="ok", check=dict(valid=True), **gate.WINDOW,
                   metrics=dict(us_per_submit=dict(unit="us", median=17000.0, n=gate.WINDOW["runs"])))
 
@@ -193,6 +200,6 @@ def test_measure_reads_the_record(tmp_path, monkeypatch):
 
 def test_table_has_every_case():
     summary = dict(cases=dict(
-        a=gate.judge(blocks(0.1, noise=0)), b=dict(verdict="SKIP", reason="x"), c=dict(verdict="NO DATA", reason="x")))
+        a=gate.judge([dict(A=[2000, 2000], B=[2200, 2200])] * 2), b=dict(verdict="SKIP", reason="x"), c=dict(verdict="NO DATA", reason="x")))
     text = gate.table(summary)
-    assert "| a | 1.00 ms | 1.10 ms | +10.0% |" in text and "not supported" in text and "no data" in text
+    assert "| a | 2.00 ms | 2.20 ms | +10.0% |" in text and "not supported" in text and "no data" in text

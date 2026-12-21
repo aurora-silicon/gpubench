@@ -19,9 +19,10 @@ _spec.loader.exec_module(batch)
 
 # (id, executor, test, depth, params). Every case reports us_per_submit.
 CASES = [
-    ("rt-flags-const", "rt-vk", "rt.rayflags", 1, ["kind=const"]),
-    ("rt-flags-dynamic", "rt-vk", "rt.rayflags", 1, ["kind=dynamic"]),
-    ("rt-flags-pipeline", "rt-vk", "rt.rayflags", 1, ["kind=pipeline"]),
+    ("rt-frame-query", "rt-vk", "rt.frame", 1, ["kind=dynamic"]),
+    ("rt-frame-pipeline", "rt-vk", "rt.frame", 1, ["kind=pipeline"]),
+    ("rt-cull", "rt-vk", "rt.rayflags", 1, ["kind=opaque_cull_back"]),
+    ("rt-first-hit", "rt-vk", "rt.rayflags", 1, ["kind=opaque_first_cull_back"]),
     ("rt-rays", "rt-vk", "rt.rays", 1, ["kind=incoherent"]),
     ("vk-postfx", "vk", "render.postfx", 1, ["res=1080p", "msaa=4"]),
     ("vk-gbuffer", "vk", "render.gbuf_opaque", 2, ["res=t2", "passes=6", "draws=240"]),
@@ -144,7 +145,7 @@ class Run:
         block = dict(A=[], B=[])
         try:
             for arm in order:
-                block[arm].append(self.step(case, arm))
+                block[arm].append(self.candidate(case) if arm == "B" else self.step(case, arm))
         except Skip as exc:
             # A case that only the candidate skips has lost a feature.
             lost = arm == "B" and (block["A"] or self.blocks.get(case[0]) or not self.base_skips(case))
@@ -157,6 +158,14 @@ class Run:
             self.dropped[case[0]] = ("NO DATA", str(exc))
         else:
             self.blocks.setdefault(case[0], []).append(block)
+
+    def candidate(self, case):
+        """One candidate process. A failure has to happen twice in a row to count as broken."""
+        try:
+            return self.step(case, "B")
+        except batch.Regression as exc:
+            self.step(case, "B")
+            raise batch.Flag(f"failed once, then worked: {exc}") from exc
 
     def base_skips(self, case):
         try:

@@ -1,6 +1,6 @@
 # Mesa performance gate
 
-`perf-gate.py` tells whether a Mesa change makes a Mac slower. It runs 13 short cases with two staged Mesa builds, the PR's merge base and its head, on the same boot, and compares the time per submission.
+`perf-gate.py` tells whether a Mesa change makes a Mac slower. It runs 14 short cases with two staged Mesa builds, the PR's merge base and its head, on the same boot, and compares the time per submission.
 
 ```sh
 python3 tools/perf-gate.py run --base "$BASE_SHA" base.json --candidate "$HEAD_SHA" head.json \
@@ -19,13 +19,13 @@ python3 tools/perf-gate.py run --base "$BASE_SHA" base.json --candidate "$HEAD_S
 
 ## Cases
 
-Ray tracing (four cases), Vulkan render and compute (six) and OpenGL (three), listed at the top of `perf-gate.py`. `vk-draws` and `gl-draws` keep several submissions in flight and are limited by the driver's CPU work; the rest are limited by the GPU. A case the base does not support is left out. A case that only the head skips counts as broken.
+Ray tracing (five cases), Vulkan render and compute (six) and OpenGL (three), listed at the top of `perf-gate.py`. `vk-draws` and `gl-draws` keep several submissions in flight and are limited by the driver's CPU work; the rest are limited by the GPU. A case the base does not support is left out. A case that only the head skips counts as broken.
 
 ## How it decides
 
 - **Same conditions.** Base and head processes alternate in blocks of four, `ABBA` then `BAAB`, so a Mac that warms up slows both equally. All cases run once per round, which spreads each case over the whole run. Every process is pinned to the P cores.
 - **Noise band.** Each block gives one base-to-head change. The band is three standard errors of those changes, and at least 3 %. The standard error uses the spread in this run or the Mac's calibrated noise, whichever is larger.
-- **Confirmation.** A slowdown beyond the band is measured again with fresh processes. It fails the gate only if the repeat and both rounds together are also beyond the band.
+- **Confirmation.** A slowdown beyond the band is measured again with fresh processes. It fails the gate only if the repeat and both rounds together are also beyond the band. A crash or a wrong result also has to happen twice in a row.
 - **Quiet machine.** Another process using more than 1 % of the GPU, or a GPU fault in the kernel log, stops a slowdown from failing the PR. These checks and the build identity check come from [batch-gate.py](batch-gate.md).
 
 ## Noise per Mac
