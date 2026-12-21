@@ -12,7 +12,7 @@
 enum rt_as_mode { RT_AS_STATIC = 0, RT_AS_REFIT = 1, RT_AS_REBUILD = 2 };
 enum rt_trace_mode { RT_TRACE_QUERY = 0, RT_TRACE_PIPELINE = 1 };
 enum rt_test { RT_TEST_SCENE = 0, RT_TEST_ASBUILD = 1, RT_TEST_RAYS = 2, RT_TEST_TRAV = 3, RT_TEST_ASUPDATE = 4,
-               RT_TEST_RAYFLAGS = 5, RT_TEST_COUNT };
+               RT_TEST_RAYFLAGS = 5, RT_TEST_FRAME = 6, RT_TEST_COUNT };
 
 typedef struct rt_params {
    char preset[64];

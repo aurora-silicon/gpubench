@@ -97,6 +97,16 @@ the exact numbers.)
   `kind=incoherent` = random origins and directions. Depths 1..64 (ring of N submissions in
   flight). Metrics: `mrays_s` (wall clock), `mrays_s_gpu`, `us_per_submit`, `gpu_us`,
   `gpu_gap_us`.
+- `rt.frame`: one 1920x1200 frame of rays per submission that depends on how well the
+  driver uses the ray flags (Vulkan only so far). Per pixel: a camera ray and an incoherent bounce ray
+  (closest hit, back faces culled) and a shadow ray (terminate on first hit), against the static scene
+  of the preset. `kind=const`: ray queries with Opaque | SkipAABBs and every flag a constant.
+  `kind=dynamic`: the same, but the cull and early-exit bits come from push constants, as in a shared
+  trace function. `kind=pipeline`: a ray-tracing pipeline with every flag from push constants, an alpha
+  test in the any-hit shader for the camera and shadow rays, and bounce rays that cull non-opaque geometry.
+  Metrics: `us_per_submit` (primary), `mpix_s`, `gpu_us`. After the run the rays of one frame are
+  traced again with the culls, alpha test and commits in a shader; the row fails if more than
+  0.01% of the pixels differ.
 - `rt.trav`: the same dispatch against synthetic geometry that isolates one traversal step
   (`common/trav.h`): `kind=miss` (rays miss the root box), `single` (one large triangle every ray
   hits), `comb` (`tris` stacked triangles that every ray enters but misses), `grid` (`tris` small

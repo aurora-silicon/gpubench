@@ -23,7 +23,7 @@ set(RT_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
 set(RT_GEN ${CMAKE_CURRENT_BINARY_DIR}/rtgen)
 file(MAKE_DIRECTORY ${RT_GEN})
 set(RT_SHADERS deform.comp gbuffer.vert gbuffer.frag rtreflect.comp composite.comp rays.comp trav.comp
-    rayflags.comp rayflags_anyhit.comp
+    rayflags.comp rayflags_anyhit.comp frame.comp frame.rgen frame.rchit frame.rahit frame.rmiss
     rtpipe.rgen rtpipe.rchit rtpipe.rahit rtpipe.rmiss rtpipe_shadow.rmiss rtstub.comp)
 file(GLOB RT_SHADER_INCLUDES ${RT_SHADER_DIR}/*.glsl)
 set(RT_SPV "")

@@ -1118,8 +1118,8 @@ int rt_vk_scene(vk_ctx *c, const rt_params *p, const rt_run *r)
    if (vr == VK_SUCCESS) vr = create_descriptors(s);
    uint64_t tp = rt_now_ns();
    if (vr == VK_SUCCESS) vr = create_pipelines(s);
-   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace, c, s->pl_rt, 0);
-   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace_chk, c, s->pl_rt, 1);
+   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace, c, s->pl_rt, rt_vtrace_reflect, 0);
+   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace_chk, c, s->pl_rt, rt_vtrace_reflect, 1);
    if (vr == VK_SUCCESS) fprintf(stderr, "pipelines created in %.1f ms\n", (rt_now_ns() - tp) / 1e6);
    if (vr != VK_SUCCESS) {
       char e[128];

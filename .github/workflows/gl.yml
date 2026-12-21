@@ -15,9 +15,22 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DGB_BUILD_GL=ON -DBUILD_TESTING=ON
-          cmake --build build --target gpubench-gl gpubench-vk test-gl-work -j2
+          cmake --build build --target gpubench-gl gpubench-vk gpubench-rt-vk test-gl-work -j2
       - name: Unit tests and headless CPU smoke
         run: ctest --test-dir build --output-on-failure
+      - name: Ray-traced frame on the CPU driver
+        run: |
+          for kind in const dynamic pipeline; do
+            build/bin/gpubench-rt-vk --test rt.frame --param kind=$kind --param res=320x200 \
+              --warmup-ms 10 --runs 1 --run-ms 50 | tee -a build/rtframe.jsonl
+          done
+          python3 - <<'PY'
+          import json
+          rows = [json.loads(l) for l in open("build/rtframe.jsonl")]
+          assert len(rows) == 3, rows
+          for r in rows:
+              assert r["status"] == "ok" and r["check"]["valid"], r
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

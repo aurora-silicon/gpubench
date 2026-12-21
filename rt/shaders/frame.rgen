@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 460
+// rt.frame kind=pipeline: the same rays as a ray-tracing pipeline whose flags all come from push
+// constants, over opaque and alpha-tested triangles, so the driver must keep the any-hit path.
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "frame.glsl"
+
+layout(location = 0) rayPayloadEXT float hit_t;   // 0: miss; a hit the closest-hit shader skipped stays 1
+
+float trace_closest(vec3 o, vec3 d, uint flags)
+{
+   traceRayEXT(tlas, flags, 0xFFu, 0u, 0u, 0u, o, 0.0, d, pc.eye.w, 0);
+   return hit_t;
+}
+
+bool trace_shadow(vec3 o, vec3 d)
+{
+   hit_t = 1.0;
+   traceRayEXT(tlas, pc.shadow_flags, 0xFFu, 0u, 0u, 0u, o, 0.0, d, pc.eye.w, 0);
+   return hit_t > 0.0;
+}
+
+void main()
+{
+   uvec2 px = gl_LaunchIDEXT.xy;
+   uint id = px.y * pc.width + px.x;
+   vec3 o = pc.eye.xyz, d = camera_dir(px);
+   vec2 r = vec2(trace_closest(o, d, pc.camera_flags), 0.0);
+   if (r.x > 0.0) {
+      o = hit_point(o, d, r.x);
+      vec3 b = bounce_dir(id, d);
+      r.y = trace_closest(o, b, pc.bounce_flags);
+      if (r.y > 0.0 && trace_shadow(hit_point(o, b, r.y), SUN)) r.y = -r.y;
+   }
+   result[id] = r;
+}

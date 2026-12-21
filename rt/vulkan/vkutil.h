@@ -43,6 +43,7 @@ typedef struct vk_ctx {
    VkPhysicalDeviceRayTracingPipelinePropertiesKHR rtprops;
    VkPhysicalDeviceDriverProperties driver;
    int has_as, has_rq, has_rtp, has_exec_props, has_wayland;
+   int has_prim_cull;  /* rayTraversalPrimitiveCulling (enabled together with the pipeline extension) */
    int exec_props_enabled;
    VkCommandPool pool;  /* for one-shot submits */
    PFN_vkCreateAccelerationStructureKHR CreateAS;

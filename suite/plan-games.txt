@@ -2,7 +2,7 @@
 # is tracked against Metal and guarded against regressions. Kept out of suite/plan.txt and
 # rt/plan.txt so the full-record gate (tools/performance-gate.py) keeps its reference rows.
 # Run via: tools/run-suite.sh --api vk|mtl --bin <dir> --out <record> --plans suite/plan-games.txt
-# Short windows keep every configuration under 2 s.
+# Short windows keep every configuration under 2 s, except games-rt-frame.
 #
 # chunk     lane   test                 arguments
 
@@ -17,6 +17,13 @@ games-rt    rt     rt.asupdate          --depths 1,2 --param count=207 --param p
 games-rt    rt     rt.asupdate          --depths 1 --param count=207 --param place=packed --param batch=0 --warmup-ms 200 --run-ms 200
 games-rt    rt     rt.asupdate          --depths 1 --param count=207 --param place=separate --param batch=1 --warmup-ms 200 --run-ms 200
 games-rt    rt     rt.asupdate          --depths 1 --param count=64 --param place=packed --param batch=1 --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077 ray tracing: culled closest-hit and first-hit shadow ray queries at the game's 1920 x 1200,
+# with constant and with partly dynamic ray flags, and the game's own form: a ray-tracing pipeline with
+# dynamic flags and an alpha test in the any-hit shader. Whole frames: long windows, for the median and spread.
+games-rt-frame  rt  rt.frame         --depths 1 --param kind=const --warmup-ms 1500 --runs 7 --run-ms 500
+games-rt-frame  rt  rt.frame         --depths 1 --param kind=dynamic --warmup-ms 1500 --runs 7 --run-ms 500
+games-rt-frame  rt  rt.frame         --depths 1 --param kind=pipeline --warmup-ms 1500 --runs 7 --run-ms 500
 
 # GTA V Enhanced: ~300 small back-to-back skinning dispatches a frame (32-thread workgroups, 1..147 each).
 games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=21 --param pre=128 --warmup-ms 200 --run-ms 200

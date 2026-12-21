@@ -7,7 +7,10 @@
  *               scene, kind=coherent|incoherent.
  *   rt.trav:    the same against synthetic geometry that isolates one traversal step
  *               (common/trav.h).
- * Both stream at depth N (ring of N submissions in flight, each slot with its own resources, no
+ *   rt.frame: one frame of culled closest-hit rays and first-hit shadow rays per submission,
+ *               with the ray flags constant or partly dynamic, or as a ray-tracing pipeline
+ *               (shaders/frame.glsl).
+ * All stream at depth N (ring of N submissions in flight, each slot with its own resources, no
  * dependencies between submissions). Timed pass: timestamps at the start and the end of each
  * command buffer. */
 #include "../common/result.h"
@@ -52,6 +55,15 @@ typedef struct micro {
       float eye[4], fwd[4], right[4], up[4];
       uint32_t mode, nrays, seed, width;
    } pc;
+   /* frame */
+   struct {
+      float eye[4], fwd[4], right[4], up[4];
+      uint32_t width, height, camera_flags, bounce_flags, shadow_flags;
+   } fpc;
+   vk_buf non_opaque;  /* per instance */
+   rt_vtrace vtrace;   /* kind=pipeline */
+   VkPipeline check_pipe;
+   uint32_t bad_pixels, bounce_hits;
    uint32_t nslots;
    uint64_t compacted;
    /* trav */
@@ -275,44 +287,64 @@ static VkResult record_rays(void *user, uint32_t slot, uint64_t k, VkCommandBuff
    return VK_SUCCESS;
 }
 
-/* The ray-query pipeline `shader` (push constants of `pc_bytes`) and a descriptor set per slot
- * naming `tl` and the slot's result buffer. */
-static VkResult rays_pipeline(micro *m, uint32_t depth, const char *shader, uint32_t pc_bytes,
-                              VkAccelerationStructureKHR tl)
+/* Compile `shader` with m->pl. `mode` is specialization constant 0 (ignored by shaders without it). */
+static VkResult compute_pipeline(micro *m, const char *shader, uint32_t mode, VkPipeline *pipe)
 {
    vk_ctx *c = m->c;
-   const rt_params *p = m->p;
-   VkDescriptorSetLayoutBinding b[2] = {
-      {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
-      {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}};
+   const vk_spv *x = vk_find_spv(shader);
+   VkShaderModule mod;
+   VKC(vk_shader(c, x->code, x->size, &mod));
+   VkSpecializationMapEntry e = {.constantID = 0, .size = sizeof(mode)};
+   VkSpecializationInfo si = {.mapEntryCount = 1, .pMapEntries = &e, .dataSize = sizeof(mode), .pData = &mode};
+   VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                                     .flags = c->exec_props_enabled ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0,
+                                     .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                               .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = mod, .pName = "main",
+                                               .pSpecializationInfo = &si},
+                                     .layout = m->pl};
+   VkResult r = vkCreateComputePipelines(c->dev, VK_NULL_HANDLE, 1, &ci, NULL, pipe);
+   vkDestroyShaderModule(c->dev, mod, NULL);
+   return r;
+}
+
+static const char *stage_name(int test)
+{
+   return test == RT_TEST_TRAV ? "trav" : test == RT_TEST_FRAME ? "frame" : "rays";
+}
+
+/* The ray-query pipeline `shader` (push constants of `pc_bytes`, specialization constant `mode`)
+ * and a descriptor set per slot naming `tl`, the slot's result buffer of `out_bytes` and, for
+ * rt.frame, m->non_opaque. */
+static VkResult rays_pipeline(micro *m, uint32_t depth, const char *shader, uint32_t mode, uint32_t pc_bytes,
+                              VkDeviceSize out_bytes, VkAccelerationStructureKHR tl)
+{
+   vk_ctx *c = m->c;
+   uint32_t nb = m->non_opaque.buf ? 3 : 2;
+   VkShaderStageFlags stages = VK_SHADER_STAGE_COMPUTE_BIT | (c->has_rtp ? VK_SHADER_STAGE_RAYGEN_BIT_KHR : 0);
+   VkDescriptorSetLayoutBinding b[3] = {
+      {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, stages, NULL},
+      {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, NULL},
+      {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, NULL}};
    VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                                          .bindingCount = 2, .pBindings = b};
+                                          .bindingCount = nb, .pBindings = b};
    VKC(vkCreateDescriptorSetLayout(c->dev, &dci, NULL, &m->dsl));
-   VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, pc_bytes};
+   VkPushConstantRange pr = {stages, 0, pc_bytes};
    VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                      .setLayoutCount = 1, .pSetLayouts = &m->dsl,
                                      .pushConstantRangeCount = 1, .pPushConstantRanges = &pr};
    VKC(vkCreatePipelineLayout(c->dev, &pli, NULL, &m->pl));
-   const vk_spv *x = vk_find_spv(shader);
-   VkShaderModule mod;
-   VKC(vk_shader(c, x->code, x->size, &mod));
-   VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                                     .flags = c->exec_props_enabled ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0,
-                                     .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                                               .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = mod, .pName = "main"},
-                                     .layout = m->pl};
-   vk_marker(m->test == RT_TEST_TRAV ? "trav" : "rays");
-   VKC(vkCreateComputePipelines(c->dev, VK_NULL_HANDLE, 1, &ci, NULL, &m->pipe));
+   vk_marker(stage_name(m->test));
+   VKC(compute_pipeline(m, shader, mode, &m->pipe));
    vk_marker("internal");
-   vkDestroyShaderModule(c->dev, mod, NULL);
    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, depth},
-                                 {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, depth}};
+                                 {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, (nb - 1) * depth}};
    VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                      .maxSets = depth, .poolSizeCount = 2, .pPoolSizes = ps};
    VKC(vkCreateDescriptorPool(c->dev, &pci, NULL, &m->dp));
    m->nslots = depth;
    for (uint32_t i = 0; i < depth; i++) {
-      VKC(vk_buf_create(c, &m->out[i], (VkDeviceSize)p->rays * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0));
+      VKC(vk_buf_create(c, &m->out[i], out_bytes,
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0));
       VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                         .descriptorPool = m->dp, .descriptorSetCount = 1, .pSetLayouts = &m->dsl};
       VKC(vkAllocateDescriptorSets(c->dev, &ai, &m->set[i]));
@@ -320,12 +352,15 @@ static VkResult rays_pipeline(micro *m, uint32_t depth, const char *shader, uint
          .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
          .accelerationStructureCount = 1, .pAccelerationStructures = &tl};
       VkDescriptorBufferInfo bo = {m->out[i].buf, 0, VK_WHOLE_SIZE};
-      VkWriteDescriptorSet w[2] = {
+      VkDescriptorBufferInfo ba = {m->non_opaque.buf, 0, VK_WHOLE_SIZE};
+      VkWriteDescriptorSet w[3] = {
          {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &wa, .dstSet = m->set[i], .dstBinding = 0,
           .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR},
          {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = m->set[i], .dstBinding = 1,
-          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bo}};
-      vkUpdateDescriptorSets(c->dev, 2, w, 0, NULL);
+          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bo},
+         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = m->set[i], .dstBinding = 2,
+          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &ba}};
+      vkUpdateDescriptorSets(c->dev, nb, w, 0, NULL);
    }
    return VK_SUCCESS;
 }
@@ -336,7 +371,8 @@ static VkResult setup_rays(micro *m, uint32_t depth)
    const rt_params *p = m->p;
    m->scene = rt_vk_static_scene(c, p);
    if (!m->scene) return VK_ERROR_INITIALIZATION_FAILED;
-   VKC(rays_pipeline(m, depth, "rays.comp", sizeof(m->pc), rt_vk_static_scene_tlas(m->scene)));
+   VKC(rays_pipeline(m, depth, "rays.comp", 0, sizeof(m->pc), (VkDeviceSize)p->rays * 4,
+                     rt_vk_static_scene_tlas(m->scene)));
    const rt_scene *sc = rt_vk_static_scene_desc(m->scene);
    uint32_t width = 1024, h = (p->rays + width - 1) / width;
    rt_scene_camera(sc, 0, (float)width / (float)h, m->pc.eye, m->pc.fwd, m->pc.right, m->pc.up);
@@ -345,6 +381,103 @@ static VkResult setup_rays(micro *m, uint32_t depth)
    m->pc.nrays = p->rays;
    m->pc.width = width;
    return VK_SUCCESS;
+}
+
+/* ---- rt.frame ---- */
+
+static void dispatch_frame(micro *m, VkCommandBuffer cb, VkPipeline pipe, uint32_t slot)
+{
+   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, m->pl, 0, 1, &m->set[slot], 0, NULL);
+   vkCmdDispatch(cb, (m->fpc.width + 7) / 8, (m->fpc.height + 7) / 8, 1);
+}
+
+static void push_frame(micro *m, VkCommandBuffer cb)
+{
+   vkCmdPushConstants(cb, m->pl, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_RAYGEN_BIT_KHR, 0, sizeof(m->fpc), &m->fpc);
+}
+
+static VkResult record_frame(void *user, uint32_t slot, uint64_t k, VkCommandBuffer cb, int timed)
+{
+   (void)k;
+   micro *m = user;
+   ts_begin(m, cb, slot, timed);
+   push_frame(m, cb);
+   if (m->vtrace.pipe) rt_vtrace_record(&m->vtrace, cb, m->set[slot], m->fpc.width, m->fpc.height);
+   else dispatch_frame(m, cb, m->pipe, slot);
+   ts_end(m, cb, slot, timed);
+   return VK_SUCCESS;
+}
+
+static VkResult setup_frame(micro *m, uint32_t depth)
+{
+   vk_ctx *c = m->c;
+   const rt_params *p = m->p;
+   m->scene = rt_vk_static_scene(c, p);
+   if (!m->scene) return VK_ERROR_INITIALIZATION_FAILED;
+   m->prims = p->width * p->height;
+   const rt_scene *sc = rt_vk_static_scene_desc(m->scene);
+   VKC(vk_buf_create(c, &m->non_opaque, (VkDeviceSize)sc->ninst * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1));
+   for (uint32_t i = 0; i < sc->ninst; i++)
+      ((uint32_t *)m->non_opaque.map)[i] = sc->meshes[sc->inst[i].mesh].alpha;
+   int pipeline = !strcmp(p->kind, "pipeline");
+   VKC(rays_pipeline(m, depth, "frame.comp", !strcmp(p->kind, "dynamic"), sizeof(m->fpc),
+                     (VkDeviceSize)m->prims * 8, rt_vk_static_scene_tlas(m->scene)));
+   if (pipeline) VKC(rt_vtrace_create(&m->vtrace, c, m->pl, rt_vtrace_frame, 0));
+   rt_scene_camera(sc, 0, (float)p->width / (float)p->height, m->fpc.eye, m->fpc.fwd,
+                   m->fpc.right, m->fpc.up);
+   m->fpc.eye[3] = p->tmax;
+   m->fpc.width = p->width;
+   m->fpc.height = p->height;
+   /* SPIR-V ray flags */
+   enum { OPAQUE = 0x1, FIRST_HIT = 0x4, SKIP_CLOSEST_HIT = 0x8, CULL_BACK = 0x10, CULL_NO_OPAQUE = 0x80, SKIP_AABBS = 0x200 };
+   m->fpc.camera_flags = CULL_BACK | SKIP_AABBS;
+   m->fpc.bounce_flags = CULL_BACK | SKIP_AABBS;
+   m->fpc.shadow_flags = FIRST_HIT | SKIP_AABBS;
+   if (pipeline) {
+      /* The camera and shadow rays alpha-test; the bounce ray sees only opaque geometry. */
+      m->fpc.bounce_flags |= CULL_NO_OPAQUE;
+      m->fpc.shadow_flags |= SKIP_CLOSEST_HIT;
+   } else {
+      m->fpc.camera_flags |= OPAQUE;
+      m->fpc.bounce_flags |= OPAQUE;
+      m->fpc.shadow_flags |= OPAQUE;
+   }
+   return VK_SUCCESS;
+}
+
+/* After the run: recompute slot 0's rays with the culls and commits in the shader and count the
+ * pixels that differ from what the measured pipeline wrote. */
+static VkResult check_frame(micro *m)
+{
+   vk_ctx *c = m->c;
+   VKC(compute_pipeline(m, "frame.comp", 2, &m->check_pipe));
+   vk_buf host;
+   VkDeviceSize bytes = (VkDeviceSize)m->prims * 8;
+   VKC(vk_buf_create(c, &host, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1));
+   VkCommandBuffer cb;
+   VkResult r = vk_oneshot_begin(c, &cb);
+   if (r == VK_SUCCESS) {
+      vk_barrier(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+      push_frame(m, cb);
+      dispatch_frame(m, cb, m->check_pipe, 0);
+      vk_barrier(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+      vkCmdCopyBuffer(cb, m->out[0].buf, host.buf, 1, &(VkBufferCopy){.size = bytes});
+      vk_barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                 VK_ACCESS_2_HOST_READ_BIT);
+      r = vk_oneshot_end(c, cb);
+   }
+   if (r == VK_SUCCESS) {
+      const float *v = host.map;
+      for (uint32_t i = 0; i < m->prims; i++) {
+         m->bad_pixels += v[i * 2] != 0.0f;
+         m->bounce_hits += v[i * 2 + 1] == 1.0f;
+      }
+   }
+   vk_buf_destroy(c, &host);
+   return r;
 }
 
 /* ---- rt.trav ---- */
@@ -435,7 +568,7 @@ static VkResult setup_trav(micro *m, uint32_t depth)
       .geometryCount = 1,
       .pGeometries = &ig};
    VKC(build_once(m, &ti, 1, &m->tlas_buf, &m->tlas, NULL));
-   return rays_pipeline(m, depth, "trav.comp", sizeof(m->tpc), m->tlas);
+   return rays_pipeline(m, depth, "trav.comp", 0, sizeof(m->tpc), (VkDeviceSize)p->rays * 4, m->tlas);
 }
 
 static void teardown(micro *m)
@@ -455,7 +588,10 @@ static void teardown(micro *m)
    vk_buf_destroy(c, &m->vbuf);
    vk_buf_destroy(c, &m->ibuf);
    vk_buf_destroy(c, &m->inst);
+   vk_buf_destroy(c, &m->non_opaque);
+   rt_vtrace_destroy(&m->vtrace, c);
    if (m->pipe) vkDestroyPipeline(c->dev, m->pipe, NULL);
+   if (m->check_pipe) vkDestroyPipeline(c->dev, m->check_pipe, NULL);
    if (m->pl) vkDestroyPipelineLayout(c->dev, m->pl, NULL);
    if (m->dsl) vkDestroyDescriptorSetLayout(c->dev, m->dsl, NULL);
    if (m->dp) vkDestroyDescriptorPool(c->dev, m->dp, NULL);
@@ -477,7 +613,8 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
    m.ts_ns = c->props.limits.timestampPeriod;
    uint64_t t0 = rt_now_ns();
    VkResult vr = test == RT_TEST_ASBUILD ? setup_asbuild(&m, depth)
-               : test == RT_TEST_TRAV ? setup_trav(&m, depth) : setup_rays(&m, depth);
+               : test == RT_TEST_TRAV ? setup_trav(&m, depth)
+               : test == RT_TEST_FRAME ? setup_frame(&m, depth) : setup_rays(&m, depth);
    if (vr == VK_SUCCESS) {
       VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
                                   .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = depth * 2};
@@ -492,8 +629,8 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
       return -1;
    }
    vk_stream st;
-   vk_stream_ops ops = {&m, test == RT_TEST_ASBUILD ? record_build : test == RT_TEST_TRAV ? record_trav : record_rays,
-                        complete};
+   vk_stream_ops ops = {&m, test == RT_TEST_ASBUILD ? record_build : test == RT_TEST_TRAV ? record_trav
+                        : test == RT_TEST_FRAME ? record_frame : record_rays, complete};
    vr = vk_stream_init(&st, c, depth, ops);
    vk_stream_stats un = {0}, tm = {0};
    if (vr == VK_SUCCESS) vr = vk_stream_phase(&st, 0, r->warmup_ms, 0, 0, NULL);
@@ -502,6 +639,9 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
    if (vr == VK_SUCCESS) vr = vk_stream_drain(&st);
    vk_stream_destroy(&st);
    if (vr == VK_SUCCESS && test == RT_TEST_ASBUILD && p->compact) query_compacted(&m);
+   if (vr == VK_SUCCESS && test == RT_TEST_FRAME) vr = check_frame(&m);
+   /* The two traversals may round a hit on a shared edge differently. */
+   int check_ok = test != RT_TEST_FRAME || (m.bad_pixels <= m.prims / 10000 && m.bounce_hits > m.prims / 4);
    if (vr != VK_SUCCESS) {
       char e[96];
       snprintf(e, sizeof(e), "Vulkan error %d during the run", vr);
@@ -513,15 +653,16 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
    }
    rt_json j;
    rt_result_begin(&j, test, p, r->mode, depth);
-   rt_json_str(&j, "status", "ok");
+   rt_json_str(&j, "status", check_ok ? "ok" : "fail");
+   if (!check_ok) rt_json_str(&j, "error", "traced rays differ from the shader-side traversal");
    rt_result_windows(&j, r);
    int tlas = test == RT_TEST_ASBUILD && !strcmp(p->kind, "tlas");
-   int rays = test == RT_TEST_RAYS || test == RT_TEST_TRAV;
-   const char *rate_name = rays ? "mrays_s" : tlas ? "minst_s" : "mtri_s";
-   rt_json_str(&j, "primary", rays ? "mrays_s" : (m.ts_ok && r->timestamps) ? rate_name : "us_per_submit");
+   int rays = test == RT_TEST_RAYS || test == RT_TEST_TRAV || test == RT_TEST_FRAME;
+   const char *rate_name = test == RT_TEST_FRAME ? "mpix_s" : rays ? "mrays_s" : tlas ? "minst_s" : "mtri_s";
+   rt_json_str(&j, "primary", test == RT_TEST_FRAME ? "us_per_submit" : rays ? "mrays_s" : (m.ts_ok && r->timestamps) ? rate_name : "us_per_submit");
    rt_json_obj(&j, "metrics");
    rt_vec ups = {0}, ups_t = {0}, rate = {0};
-   double work = rays ? (double)p->rays : (double)m.prims;
+   double work = rays && test != RT_TEST_FRAME ? (double)p->rays : (double)m.prims;
    for (size_t i = 0; i < un.rate.n; i++) rt_vec_push(&ups, 1e6 / un.rate.v[i]);
    for (size_t i = 0; i < tm.rate.n; i++) rt_vec_push(&ups_t, 1e6 / tm.rate.v[i]);
    if (rays)
@@ -529,14 +670,14 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
    else
       for (size_t i = 0; i < m.gpu_us.n; i++) if (m.gpu_us.v[i] > 0) rt_vec_push(&rate, work / m.gpu_us.v[i]);
    rt_metric(&j, "us_per_submit", "us", "lower", ups.v, ups.n, 1);
-   rt_metric(&j, rate_name, rays ? "Mray/s" : tlas ? "Minst/s" : "Mtri/s", "higher", rate.v, rate.n, rays);
+   rt_metric(&j, rate_name, test == RT_TEST_FRAME ? "Mpixel/s" : rays ? "Mray/s" : tlas ? "Minst/s" : "Mtri/s", "higher", rate.v, rate.n, rays);
    rt_metric(&j, "latency_us", "us", "lower", un.latency_us.v, un.latency_us.n, 0);
    rt_metric(&j, "record_cpu_us", "us", "lower", un.record_us.v, un.record_us.n, 0);
    rt_metric(&j, "submit_cpu_us", "us", "lower", un.submit_us.v, un.submit_us.n, 0);
    rt_metric(&j, "gpu_us", "us", "lower", m.gpu_us.v, m.gpu_us.n, 0);
    rt_metric(&j, "gpu_gap_us", "us", "lower", m.gap_us.v, m.gap_us.n, 0);
    rt_metric(&j, "us_per_submit_timed", "us", "lower", ups_t.v, ups_t.n, 1);
-   if (rays && m.gpu_us.n) {
+   if (rays && test != RT_TEST_FRAME && m.gpu_us.n) {
       rt_vec gr = {0};
       for (size_t i = 0; i < m.gpu_us.n; i++) if (m.gpu_us.v[i] > 0) rt_vec_push(&gr, work / m.gpu_us.v[i]);
       rt_metric(&j, "mrays_s_gpu", "Mray/s", "higher", gr.v, gr.n, 0);
@@ -550,6 +691,14 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
    rt_json_int(&j, "submits", (int64_t)un.completions);
    rt_json_int(&j, "submits_timed", (int64_t)tm.completions);
    rt_json_end(&j);
+   if (test == RT_TEST_FRAME) {
+      rt_json_obj(&j, "check");
+      rt_json_bool(&j, "valid", check_ok);
+      rt_json_int(&j, "pixels", m.prims);
+      rt_json_int(&j, "bad_pixels", m.bad_pixels);
+      rt_json_int(&j, "bounce_hits", m.bounce_hits);
+      rt_json_end(&j);
+   }
    rt_json_obj(&j, "info");
    rt_json_str(&j, "api", "vulkan");
    rt_json_str(&j, "device", c->props.deviceName);
@@ -573,7 +722,7 @@ static int run_one(vk_ctx *c, const rt_params *p, const rt_run *r, int test, uin
    }
    if (r->shader_stats && m.pipe) {
       rt_json_obj(&j, "shader_stats");
-      vk_pipeline_stats_json(c, m.pipe, &j, test == RT_TEST_TRAV ? "trav" : "rays");
+      vk_pipeline_stats_json(c, m.vtrace.pipe ? m.vtrace.pipe : m.pipe, &j, stage_name(test));
       rt_json_end(&j);
    }
    rt_json_end(&j);
@@ -610,6 +759,21 @@ static int run_test(vk_ctx *c, const rt_params *p, const rt_run *r, int test)
       rt_result_fail_depths(test, p, r, "kind must be miss, single, comb, grid or gap");
       return 0;
    }
+   if (test == RT_TEST_FRAME) {
+      if (strcmp(p->kind, "const") && strcmp(p->kind, "dynamic") && strcmp(p->kind, "pipeline")) {
+         rt_result_fail_depths(test, p, r, "kind must be const, dynamic or pipeline");
+         return 0;
+      }
+      if (!p->width || !p->height || p->width > 8192 || p->height > 8192) {
+         rt_result_fail_depths(test, p, r, "res must be 1x1..8192x8192");
+         return 0;
+      }
+      if (!c->has_prim_cull) {
+         for (uint32_t d = 0; d < r->ndepths; d++)
+            rt_result_skip(test, p, r, r->depths[d], "device lacks rayTraversalPrimitiveCulling");
+         return 0;
+      }
+   }
    for (uint32_t d = 0; d < r->ndepths; d++)
       if (run_one(c, p, r, test, r->depths[d])) break;
    return 0;
@@ -618,3 +782,4 @@ static int run_test(vk_ctx *c, const rt_params *p, const rt_run *r, int test)
 int rt_vk_asbuild(vk_ctx *c, const rt_params *p, const rt_run *r) { return run_test(c, p, r, RT_TEST_ASBUILD); }
 int rt_vk_rays(vk_ctx *c, const rt_params *p, const rt_run *r) { return run_test(c, p, r, RT_TEST_RAYS); }
 int rt_vk_trav(vk_ctx *c, const rt_params *p, const rt_run *r) { return run_test(c, p, r, RT_TEST_TRAV); }
+int rt_vk_frame(vk_ctx *c, const rt_params *p, const rt_run *r) { return run_test(c, p, r, RT_TEST_FRAME); }

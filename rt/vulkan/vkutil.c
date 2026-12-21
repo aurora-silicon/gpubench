@@ -110,6 +110,13 @@ VkResult vk_ctx_init(vk_ctx *c, int device_index, int want_rtp, int want_stats, 
       exts[ne++] = "VK_KHR_ray_query";
    }
    int rtp = rt && want_rtp && c->has_rtp;
+   if (rtp) {
+      VkPhysicalDeviceRayTracingPipelineFeaturesKHR q = {
+         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR};
+      VkPhysicalDeviceFeatures2 q2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &q};
+      vkGetPhysicalDeviceFeatures2(c->phys, &q2);
+      c->has_prim_cull = q.rayTraversalPrimitiveCulling;
+   }
    if (rtp) exts[ne++] = "VK_KHR_ray_tracing_pipeline";
    c->exec_props_enabled = want_stats && c->has_exec_props;
    if (c->exec_props_enabled) exts[ne++] = "VK_KHR_pipeline_executable_properties";
@@ -119,7 +126,8 @@ VkResult vk_ctx_init(vk_ctx *c, int device_index, int want_rtp, int want_stats, 
       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR,
       .pipelineExecutableInfo = VK_TRUE};
    VkPhysicalDeviceRayTracingPipelineFeaturesKHR frtp = {
-      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, .rayTracingPipeline = VK_TRUE};
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, .rayTracingPipeline = VK_TRUE,
+      .rayTraversalPrimitiveCulling = c->has_prim_cull};
    VkPhysicalDeviceRayQueryFeaturesKHR frq = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
                                               .rayQuery = VK_TRUE};
    VkPhysicalDeviceAccelerationStructureFeaturesKHR fas = {

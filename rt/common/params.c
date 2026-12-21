@@ -7,7 +7,7 @@
 #include <string.h>
 
 static const char *test_names[RT_TEST_COUNT] = {"rt.scene", "rt.asbuild", "rt.rays", "rt.trav", "rt.asupdate",
-                                                "rt.rayflags"};
+                                                "rt.rayflags", "rt.frame"};
 
 const char *rt_test_name(int t) { return t >= 0 && t < RT_TEST_COUNT ? test_names[t] : "?"; }
 
@@ -50,6 +50,8 @@ void rt_params_defaults(rt_params *p, int test)
       p->tris = 64;
       p->rays = 1u << 18;
       p->eps = 0.01f;
+   } else if (test == RT_TEST_FRAME) {
+      strcpy(p->kind, "const");
    } else if (test == RT_TEST_ASUPDATE) {
       p->count = 207;
       strcpy(p->place, "packed");
@@ -213,7 +215,7 @@ static void usage(const char *exe)
    fprintf(stderr,
       "%s: ray-tracing benchmarks (Solar Bay-style scene and RT micro-tests)\n\n"
       "Executor interface:\n"
-      "  --info | --list | --test rt.scene|rt.asbuild|rt.rays|rt.trav|rt.asupdate|rt.rayflags\n"
+      "  --info | --list | --test rt.scene|rt.asbuild|rt.rays|rt.trav|rt.asupdate|rt.rayflags|rt.frame\n"
       "  --depths 1,2,..  --mode queue  --param key=value (repeatable)\n"
       "  --warmup-ms N  --runs N  --run-ms N  --timestamps on|off  --device N\n"
       "Run controls: --frames N (fixed submissions per window), --png PATH, --shader-stats, --tag T,\n"
@@ -227,6 +229,8 @@ static void usage(const char *exe)
       "rt.asbuild: kind=blas|refit|tlas build=fasttrace|fastbuild tris=N compact=0|1\n"
       "rt.rays: kind=coherent|incoherent rays=N (+ scene geometry parameters)\n"
       "rt.trav: kind=miss|single|comb|grid|gap tris=N eps=E rays=N (synthetic geometry, common/trav.h)\n"
+      "rt.frame: kind=const|dynamic|pipeline res=WxH (+ scene geometry parameters): culled closest-hit rays and\n"
+      "  first-hit shadow rays with the flags constant or from push constants (shaders/frame.glsl)\n"
       "rt.asupdate: count=N place=packed|separate batch=0|1 op=refit|build (per-frame BLAS updates, or\n"
       "  new builds with a compacted-size query each, + TLAS rebuild, common/asupdate.h)\n"
       "rt.rayflags: kind=opaque_first_cull_back|opaque_cull_back|opaque_cull_front|opaque_first|\n"
@@ -273,6 +277,7 @@ int rt_parse(rt_params *p, rt_run *r, int argc, char **argv, const char *exe)
    }
    rt_params_defaults(p, r->test);
    if (rt_params_apply_preset(p, preset ? preset : "medium", r->preset_file)) return -1;
+   if (r->test == RT_TEST_FRAME) { p->width = 1920; p->height = 1200; }  /* a preset is only its geometry here */
    for (int i = 1; i < argc; i++) {
       const char *a = argv[i];
       const char *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -351,7 +356,7 @@ void rt_run_defaults(rt_run *r)
       r->ndepths = 1;
       r->depths[0] = r->test == RT_TEST_SCENE ? 2 : 1;
    }
-   int sc = r->test == RT_TEST_SCENE;
+   int sc = r->test == RT_TEST_SCENE || r->test == RT_TEST_FRAME;  /* whole frames */
    if (r->warmup_ms == UINT32_MAX) r->warmup_ms = sc ? 1500 : 300;
    if (r->runs == UINT32_MAX) r->runs = 5;
    if (r->run_ms == UINT32_MAX) r->run_ms = sc ? 1000 : 250;
@@ -393,12 +398,10 @@ void rt_params_json(rt_json *j, const rt_params *p, int test)
       rt_json_end(j);
       return;
    }
-   if (test == RT_TEST_RAYS) {
-      rt_json_str(j, "kind", p->kind);
-      rt_json_int(j, "rays", p->rays);
-   }
+   if (test == RT_TEST_RAYS || test == RT_TEST_FRAME) rt_json_str(j, "kind", p->kind);
+   if (test == RT_TEST_RAYS) rt_json_int(j, "rays", p->rays);
    rt_json_str(j, "preset", p->preset);
-   if (test == RT_TEST_SCENE) {
+   if (test == RT_TEST_SCENE || test == RT_TEST_FRAME) {
       snprintf(res, sizeof(res), "%ux%u", p->width, p->height);
       rt_json_str(j, "res", res);
    }
