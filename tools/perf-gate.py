@@ -29,7 +29,7 @@ CASES = [
     ("vk-draws", "vk", "render.dx11_draws", 4, ["draws=1200"]),
     ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=512"]),
     ("vk-lighting", "vk", "compute.tiled_lighting", 1, ["res=t2", "steps=16", "mode=direct"]),
-    ("vk-fp16", "vk", "compute.fp16", 4, ["mode=gemv"]),
+    ("vk-fp16", "vk", "compute.fp16", 1, ["mode=gemv"]),
     ("gl-postfx", "gl", "render.postfx", 2, ["res=1080p", "msaa=1"]),
     ("gl-draws", "gl", "render.draws", 4, ["mode=direct", "draws=1024"]),
     ("gl-compute", "gl", "compute.image", 4, ["res=1080p"]),
