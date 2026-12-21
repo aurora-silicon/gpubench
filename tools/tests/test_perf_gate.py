@@ -309,3 +309,13 @@ def test_table_has_every_case():
         a=gate.judge([dict(A=[2000, 2000], B=[2200, 2200])] * 2), b=dict(verdict="SKIP", reason="x"), c=dict(verdict="NO DATA", reason="x")))
     text = gate.table(summary)
     assert "| a | 2.00 ms | 2.20 ms | +10.0% |" in text and "not supported" in text and "no data" in text
+
+
+def test_shipped_noise_file_matches_todays_cases():
+    """A noise file measured with other cases makes every run refuse to start; recalibrate after changing CASES."""
+    noise = json.loads((Path(__file__).parents[1] / "perf-gate-noise.json").read_text())
+    names = {c[0] for c in gate.CASES}
+    for board, entry in noise.items():
+        assert entry["settings"] == gate.settings(), board
+        assert set(entry["noise"]) <= names, board
+        assert entry["window"]["runs"] == gate.WINDOW["runs"] and entry["window"]["run_ms"] == gate.WINDOW["run_ms"], board
