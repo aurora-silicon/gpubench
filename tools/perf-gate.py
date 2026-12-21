@@ -46,7 +46,7 @@ class Skip(Exception):
 
 
 class Flaky(Exception):
-    """The candidate failed once and then worked."""
+    """The candidate failed, but not the same way twice in a row."""
 
 
 def fast_cpus(root=Path("/sys/devices/system/cpu")):
@@ -144,22 +144,22 @@ class Run:
         with self.journal.observe(arm, case[0]):
             return measure(case, arm, self.bins[case[1]], self.envs[arm], self.out)
 
-    def step(self, case, arm):
-        """One process. Bad evidence, such as a window without a finished submission, is measured once more."""
+    def base(self, case):
+        """One base process. Bad evidence, such as a window without a finished submission, is measured once more."""
         try:
-            return self.once(case, arm)
+            return self.once(case, "A")
         except batch.BudgetExpired:
             raise
         except batch.Flag as exc:
             self.summary.setdefault("retries", []).append(str(exc))
-            return self.once(case, arm)
+            return self.once(case, "A")
 
     def block(self, case, order):
         """Add one block, or drop the case with the reason."""
         block = dict(A=[], B=[])
         try:
             for arm in order:
-                block[arm].append(self.candidate(case) if arm == "B" else self.step(case, arm))
+                block[arm].append(self.candidate(case) if arm == "B" else self.base(case))
         except Skip as exc:
             # A case that only the candidate skips has lost a feature.
             lost = arm == "B" and (block["A"] or self.blocks.get(case[0]) or not self.base_skips(case))
@@ -176,16 +176,24 @@ class Run:
             self.blocks.setdefault(case[0], []).append(block)
 
     def candidate(self, case):
-        """One candidate process. A failure has to happen twice in a row to count as broken."""
+        """One candidate process. A failure has to happen twice in a row to count, but a single one stays visible."""
         try:
-            return self.step(case, "B")
+            return self.once(case, "B")
+        except batch.BudgetExpired:
+            raise
+        except (batch.Regression, batch.Flag) as exc:
+            first = exc
+        try:
+            self.once(case, "B")
         except batch.Regression as exc:
-            self.step(case, "B")
-            raise Flaky(str(exc)) from exc
+            if isinstance(first, batch.Flag):
+                raise Flaky(f"{first}, then {exc}") from exc
+            raise
+        raise Flaky(str(first)) from first
 
     def base_skips(self, case):
         try:
-            self.step(case, "A")
+            self.base(case)
         except Skip:
             return True
         return False

@@ -178,14 +178,33 @@ def test_slowdown_survives_a_noisy_repeat(monkeypatch, tmp_path):
     assert "too noisy" in gate.table(dict(cases=cases))
 
 
-@pytest.mark.parametrize(("bad", "expected"), [({3}, ("PASS", "SAME")), ({3, 4}, ("INCONCLUSIVE", "NO DATA"))])
-def test_unusable_numbers_are_measured_again(bad, expected, monkeypatch, tmp_path):
-    def time_of(case, arm, n):
-        if (case, arm) == ("rt-rays", "A") and n in bad:
-            raise gate.batch.Flag("A rt-rays: unexpected benchmark record")
+@pytest.mark.parametrize(("arm", "bad", "expected"), [
+    ("A", {3}, ("PASS", "SAME")),
+    ("A", {3, 4}, ("INCONCLUSIVE", "NO DATA")),
+    ("B", {3}, ("INCONCLUSIVE", "FLAKY")),  # The candidate must not lose evidence quietly.
+    ("B", {1, 3, 5, 7}, ("INCONCLUSIVE", "FLAKY")),
+    ("B", {3, 4}, ("INCONCLUSIVE", "NO DATA"))])
+def test_unusable_numbers(arm, bad, expected, monkeypatch, tmp_path):
+    def time_of(case, a, n):
+        if (case, a) == ("rt-rays", arm) and n in bad:
+            raise gate.batch.Flag(f"{a} rt-rays: unexpected benchmark record")
         return 100
     verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
     assert (verdict, cases["rt-rays"]["verdict"]) == expected
+    if expected[0] != "PASS":
+        assert "unexpected benchmark record" in gate.table(dict(cases=cases))
+
+
+def test_two_different_failures_are_not_a_broken_build(monkeypatch, tmp_path):
+    def time_of(case, arm, n):
+        if (case, arm, n) == ("rt-rays", "B", 1):
+            raise gate.batch.Flag("empty window")
+        if (case, arm, n) == ("rt-rays", "B", 2):
+            raise gate.batch.Regression("exit 1")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("INCONCLUSIVE", "FLAKY")
+    assert "empty window, then exit 1" in gate.table(dict(cases=cases))
 
 
 @pytest.mark.parametrize("skips", [1, 2])
