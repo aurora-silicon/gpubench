@@ -7,7 +7,7 @@ python3 tools/perf-gate.py run --base "$BASE_SHA" base.json --candidate "$HEAD_S
   --bin build/bin --board j700 --noise tools/perf-gate-noise.json --out run1
 ```
 
-`base.json` and `head.json` hold the environment of each staged build, as described in [fleet-gate.md](fleet-gate.md#kit-and-staging). A run takes about 5 minutes. A slowdown adds a repeat of the cases concerned.
+`base.json` and `head.json` hold the environment of each staged build, as described in [fleet-gate.md](fleet-gate.md#kit-and-staging). A run takes about 5 minutes, or 10 with `--warmup-ms 1500`. A slowdown adds a repeat of the cases concerned.
 
 | exit | verdict | meaning |
 |--:|---|---|
@@ -36,5 +36,8 @@ Run the gate with two copies of the same build in two directories, at least twic
 ```sh
 python3 tools/perf-gate.py calibrate aa1/summary.json aa2/summary.json > tools/perf-gate-noise.json
 ```
+
+- **M1 and M2 Macs need `--warmup-ms 1500`**, for these runs and for every other run. Their GPU slows down about half a second into a render load, by up to 40 %, and the default 300 ms warm-up measures across that step.
+- **Cases that stay too noisy on a Mac are left out there.** A case is too noisy if its calibrated noise alone gives a band above 10 %. The table names it.
 
 The file covers only the boards you pass, so pass the runs of every board. A same-build run that ends in FAIL is a false alarm. Count those before making the gate required anywhere.

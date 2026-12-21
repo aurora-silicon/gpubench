@@ -26,12 +26,12 @@ CASES = [
     ("rt-rays", "rt-vk", "rt.rays", 1, ["kind=incoherent"]),
     ("vk-postfx", "vk", "render.postfx", 1, ["res=1080p", "msaa=4"]),
     ("vk-gbuffer", "vk", "render.gbuf_opaque", 2, ["res=t2", "passes=6", "draws=240"]),
-    ("vk-draws", "vk", "render.dx11_draws", 4, ["draws=1200"]),
-    ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=512"]),
+    ("vk-draws", "vk", "render.dx11_draws", 4, ["draws=4800"]),
+    ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=2048"]),
     ("vk-lighting", "vk", "compute.tiled_lighting", 1, ["res=t2", "steps=16", "mode=direct"]),
     ("vk-fp16", "vk", "compute.fp16", 1, ["mode=gemv"]),
     ("gl-postfx", "gl", "render.postfx", 2, ["res=1080p", "msaa=1"]),
-    ("gl-draws", "gl", "render.draws", 4, ["mode=direct", "draws=1024"]),
+    ("gl-draws", "gl", "render.draws", 4, ["mode=direct", "draws=4096"]),
     ("gl-compute", "gl", "compute.image", 4, ["res=1080p"]),
 ]
 ORDERS = ("ABBA", "BAAB")
@@ -69,10 +69,10 @@ def machine_state():
                 power=supplies, hottest_c=max(temps, default=None), load=os.getloadavg()[0])
 
 
-def measure(case, arm, exe, env, out):
+def measure(case, arm, exe, env, out, window=WINDOW):
     name, _, test, depth, params = case
     cmd = [str(exe), "--test", test, "--depths", str(depth), "--timestamps", "off"]
-    for key, value in WINDOW.items():
+    for key, value in window.items():
         cmd += ["--" + key.replace("_", "-"), str(value)]
     for param in params:
         cmd += ["--param", param]
@@ -92,7 +92,7 @@ def measure(case, arm, exe, env, out):
                                    f"(exit {result.returncode})")
     metric = record["metrics"]["us_per_submit"]
     if (record["test"] != test or record["depth"] != depth or metric["unit"] != "us" or
-            metric["n"] != WINDOW["runs"] or any(record[k] != v for k, v in WINDOW.items()) or
+            metric["n"] != window["runs"] or any(record[k] != v for k, v in window.items()) or
             not math.isfinite(metric["median"]) or metric["median"] <= 0):
         raise batch.Flag(f"{arm} {name}: unexpected benchmark record")
     return metric["median"]
@@ -135,6 +135,7 @@ class Run:
         self.bins = {api: args.bin.resolve() / f"gpubench-{api}" for api in ("gl", "vk", "rt-vk")}
         self.summary = summary
         self.blocks, self.dropped = {}, {}
+        self.window = summary["window"] = dict(WINDOW, warmup_ms=args.warmup_ms)
         summary["executors_sha256"] = {api: batch.digest(exe) for api, exe in self.bins.items()}
         self.journal = batch.KernelJournal(summary["kernel_faults"])
         self.clients = batch.GpuClients(summary)
@@ -142,7 +143,7 @@ class Run:
     def once(self, case, arm):
         self.clients.check(self.journal.last_arm, self.journal.last_step)
         with self.journal.observe(arm, case[0]):
-            return measure(case, arm, self.bins[case[1]], self.envs[arm], self.out)
+            return measure(case, arm, self.bins[case[1]], self.envs[arm], self.out, self.window)
 
     def base(self, case):
         """One base process. Bad evidence, such as a window without a finished submission, is measured once more."""
@@ -223,6 +224,10 @@ def gate(args, summary):
     cases = [c for c in CASES if not args.case or c[0] in args.case]
     run = Run(args, summary)
     results = summary["cases"] = {}
+    if args.base[0] != args.candidate[0]:  # Same-build runs measure the noise of every case.
+        for name, sigma in noise.items():
+            if 3 * sigma / math.sqrt(args.blocks) > WIDEST:
+                run.dropped[name] = ("UNSTEADY", f"{sigma:.0%} between blocks of the same build")
 
     def publish(case):
         name = case[0]
@@ -273,7 +278,7 @@ def overall(results, findings):
     if "BROKEN" in verdicts or ("SLOWER" in verdicts and not findings):
         return "FAIL"
     clear = {"SAME", "FASTER", "UNCONFIRMED"}
-    if findings or not verdicts & clear or verdicts - clear - {"SKIP"}:
+    if findings or not verdicts & clear or verdicts - clear - {"SKIP", "UNSTEADY"}:
         return "INCONCLUSIVE"
     return "PASS"
 
@@ -284,7 +289,7 @@ def table(summary):
         return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
     words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
                  NOISY="too noisy to tell", UNREPEATED="**slower, not confirmed**", BROKEN="**broken**",
-                 FLAKY="**failed once**", SKIP="not supported")
+                 FLAKY="**failed once**", SKIP="not supported", UNSTEADY="left out, too noisy on this Mac")
     reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
     lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
     for name, r in summary["cases"].items():
@@ -323,6 +328,8 @@ def main():
     r.add_argument("--board", required=True, help="key of this Mac in the noise file, e.g. j700")
     r.add_argument("--noise", type=Path, help="noise file written by the calibrate command")
     r.add_argument("--blocks", type=int, default=4, help="blocks of four processes per case (default 4)")
+    r.add_argument("--warmup-ms", type=int, default=WINDOW["warmup_ms"],
+                   help=f"warm-up of each process (default {WINDOW['warmup_ms']})")
     r.add_argument("--case", action="append", choices=[c[0] for c in CASES], help="only this case (repeatable)")
     r.add_argument("--budget-s", type=int, default=1500)
     c = sub.add_parser("calibrate", help="print the noise file for same-build runs")
