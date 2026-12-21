@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 460
+// rt.frame with inline ray queries.
+// MODE 0 (kind=const): every flag is a constant. Every ray forces opaque geometry and skips AABBs,
+//         so no hit needs the shader: a driver that proves this can leave the whole traversal, cull
+//         and early exit to the hardware.
+// MODE 1 (kind=dynamic): the cull and early-exit bits come from push constants; only
+//         Opaque | SkipAABBs is known at compile time (a shared trace function that takes its flags
+//         as an argument).
+// MODE 2: the check of every kind. Traces each ray again with NoOpaque, so the shader is offered
+//         every triangle and applies the flags and the alpha test itself, and replaces the slot's
+//         results with 0 (same) or 1.
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "frame.glsl"
+
+layout(constant_id = 0) const uint MODE = 0u;
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 2) readonly buffer ALPHA { uint non_opaque[]; };   // per instance
+
+const uint KNOWN = gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipAABBEXT;
+
+float trace(vec3 o, vec3 d, uint flags)
+{
+   rayQueryEXT rq;
+   rayQueryInitializeEXT(rq, tlas, flags, 0xFFu, o, 0.0, d, pc.eye.w);
+   while (rayQueryProceedEXT(rq)) {
+   }
+   return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT
+             ? 0.0 : rayQueryGetIntersectionTEXT(rq, true);
+}
+
+float trace_closest(vec3 o, vec3 d, uint flags)
+{
+   return MODE == 0u ? trace(o, d, KNOWN | gl_RayFlagsCullBackFacingTrianglesEXT) : trace(o, d, KNOWN | flags);
+}
+
+bool trace_shadow(vec3 o, vec3 d)
+{
+   return (MODE == 0u ? trace(o, d, KNOWN | gl_RayFlagsTerminateOnFirstHitEXT)
+                      : trace(o, d, KNOWN | pc.shadow_flags)) > 0.0;
+}
+
+float reference(vec3 o, vec3 d, uint flags)
+{
+   rayQueryEXT rq;
+   rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, 0xFFu, o, 0.0, d, pc.eye.w);
+   while (rayQueryProceedEXT(rq)) {
+      if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
+      if ((flags & gl_RayFlagsCullBackFacingTrianglesEXT) != 0u && !rayQueryGetIntersectionFrontFaceEXT(rq, false))
+         continue;
+      if ((flags & gl_RayFlagsOpaqueEXT) == 0u && non_opaque[rayQueryGetIntersectionInstanceIdEXT(rq, false)] != 0u &&
+          ((flags & gl_RayFlagsCullNoOpaqueEXT) != 0u || cutout(rayQueryGetIntersectionBarycentricsEXT(rq, false))))
+         continue;
+      rayQueryConfirmIntersectionEXT(rq);
+   }
+   return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT
+             ? 0.0 : rayQueryGetIntersectionTEXT(rq, true);
+}
+
+bool same(float a, float b) { return abs(a - b) <= 1e-4 * max(abs(a), abs(b)); }
+
+void main()
+{
+   uvec2 px = gl_GlobalInvocationID.xy;
+   if (px.x >= pc.width || px.y >= pc.height) return;
+   uint id = px.y * pc.width + px.x;
+   vec3 o = pc.eye.xyz, d = camera_dir(px);
+   vec2 r = MODE == 2u ? result[id] : vec2(trace_closest(o, d, pc.camera_flags), 0.0);
+   bool ok = MODE != 2u || same(r.x, reference(o, d, pc.camera_flags));
+   if (r.x > 0.0) {
+      o = hit_point(o, d, r.x);
+      vec3 b = bounce_dir(id, d);
+      if (MODE != 2u) {
+         r.y = trace_closest(o, b, pc.bounce_flags);
+         if (r.y > 0.0 && trace_shadow(hit_point(o, b, r.y), SUN)) r.y = -r.y;
+      } else {
+         ok = ok && same(abs(r.y), reference(o, b, pc.bounce_flags));
+         if (r.y != 0.0)
+            ok = ok && (r.y < 0.0) == (reference(hit_point(o, b, abs(r.y)), SUN, pc.shadow_flags) > 0.0);
+      }
+   }
+   result[id] = MODE == 2u ? vec2(ok ? 0.0 : 1.0, r.y != 0.0 ? 1.0 : 0.0) : r;
+}

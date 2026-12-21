@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "frame.glsl"
+
+hitAttributeEXT vec2 bary;
+
+void main()
+{
+   if (cutout(bary)) ignoreIntersectionEXT;
+}

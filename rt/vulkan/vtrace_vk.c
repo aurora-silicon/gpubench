@@ -6,11 +6,15 @@
 
 static VkPipelineLayout g_layout;
 
-VkResult rt_vtrace_create(rt_vtrace *v, vk_ctx *c, VkPipelineLayout layout, int check)
+const char *const rt_vtrace_reflect[5] = {"rtpipe.rgen", "rtpipe.rmiss", "rtpipe_shadow.rmiss", "rtpipe.rchit",
+                                          "rtpipe.rahit"};
+const char *const rt_vtrace_frame[5] = {"frame.rgen", "frame.rmiss", "frame.rmiss", "frame.rchit",
+                                           "frame.rahit"};
+
+VkResult rt_vtrace_create(rt_vtrace *v, vk_ctx *c, VkPipelineLayout layout, const char *const names[5], int check)
 {
    memset(v, 0, sizeof(*v));
    g_layout = layout;
-   static const char *names[5] = {"rtpipe.rgen", "rtpipe.rmiss", "rtpipe_shadow.rmiss", "rtpipe.rchit", "rtpipe.rahit"};
    static const VkShaderStageFlagBits stages[5] = {VK_SHADER_STAGE_RAYGEN_BIT_KHR, VK_SHADER_STAGE_MISS_BIT_KHR,
                                                    VK_SHADER_STAGE_MISS_BIT_KHR, VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
                                                    VK_SHADER_STAGE_ANY_HIT_BIT_KHR};

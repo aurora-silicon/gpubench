@@ -1290,6 +1290,11 @@ static int micro_depth(const rt_params *p, const rt_run *r, int test, uint32_t d
 
 static int run_micro(const rt_params *p, const rt_run *r, int test)
 {
+   if (test == RT_TEST_FRAME) {
+      for (uint32_t d = 0; d < r->ndepths; d++)
+         rt_result_skip(test, p, r, r->depths[d], "rt.frame has no Metal kernel yet (Vulkan only)");
+      return 0;
+   }
    if (strcmp(r->mode, "queue")) {
       for (uint32_t d = 0; d < r->ndepths; d++) rt_result_skip(test, p, r, r->depths[d], "rt micro-tests run only in mode=queue");
       return 0;
