@@ -50,3 +50,13 @@ games-cp2077-gfx  suite  render.depth_clear_load      --depths 1,2 --param fmt=d
 games-cp2077-gfx  suite  render.disjoint_att_barriers --depths 1,4 --param kind=disjoint --param passes=24 --param res=small --warmup-ms 200 --run-ms 200
 games-cp2077-gfx  suite  render.disjoint_att_barriers --depths 1,4 --param kind=disjoint_uab --param passes=24 --param res=small --warmup-ms 200 --run-ms 200
 games-cp2077-gfx  suite  render.disjoint_att_barriers --depths 1,4 --param kind=cdm_feed --param passes=24 --param res=small --warmup-ms 200 --run-ms 200
+
+# Cyberpunk 2077 RT: hardware ray-flag filtering and compact-SCS traversal vs any-hit fallback (mesa#3362).
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=opaque_first_cull_back --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=opaque_cull_back --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=opaque_cull_front --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=opaque_first --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=cull_no_opaque_cull_back --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=dynamic_flags --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=opaque_none --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200
+games-cp2077-rt   rt     rt.rayflags                  --depths 1,4 --param kind=anyhit_fallback --param layers=32 --param rays=262144 --warmup-ms 200 --run-ms 200

@@ -134,6 +134,17 @@ the exact numbers.)
   at most the structure's size. Example (one steady GTA V frame): `--param op=build --param count=24
   --param batch=0`.
 
+- `rt.rayflags` (Vulkan-only): one dispatch of `rays` (default 256K) inline ray queries against
+  `layers` (default 32, multiple of 4, 4..128) overlapping tilted triangle layers across four TLAS
+  instances (`common/rayflags.h`). Every hit ray's nearest intersection sits deeper than every
+  layer's minimum Z bound, so closest-hit traversal cannot Z-prune the stack. Isolates hardware
+  ray-flag filtering and compact Profile 1 SCS traversal (`opaque_first_cull_back`,
+  `opaque_cull_back`, `opaque_cull_front`, `opaque_first`, `cull_no_opaque_cull_back`,
+  `dynamic_flags`, and the `opaque_none` compact-SCS baseline) against the explicit 304 B/thread
+  candidate/any-hit contrast path (`anyhit_fallback`). Metrics as `rt.rays`. After the measured
+  stream drains, slot 0 is poisoned with NaN, re-dispatched once, and verified analytically against
+  the exact layer equations (`check.valid`). Metal prints a skip.
+
 ## Executor interface
 
 Both executors implement the suite's interface (`suite/README.md`, "Executor interface") and print
@@ -147,6 +158,7 @@ gpubench-rt-vk --test rt.asbuild --param kind=blas --param tris=262144
 gpubench-rt-vk --test rt.rays --param kind=incoherent --depths 1,2,4,8,16,32,64
 gpubench-rt-vk --test rt.trav --param kind=comb --param tris=64
 gpubench-rt-vk --test rt.asupdate --param count=207 --param place=packed --param batch=1 --depths 1,2
+gpubench-rt-vk --test rt.rayflags --param kind=opaque_first_cull_back --param layers=32 --depths 1,4
    [--warmup-ms N] [--runs N] [--run-ms N] [--timestamps on|off] [--device N]
 ```
 
@@ -225,7 +237,7 @@ The standalone plan and record helpers are also available under `rt/tools/`. Set
 
 ## Files
 
-- `common/`: parameters and presets, scene generator, `rt.trav` and `rt.asupdate` geometry and
+- `common/`: parameters and presets, scene generator, `rt.trav`, `rt.asupdate` and `rt.rayflags` geometry and
   checks, the output check's CPU reference (`rtcheck.c`, `scene_ref.c`), JSON/record helpers, PNG
   writer (shared by both executors).
 - `shaders/`: GLSL (`*.comp`, `*.vert`, `*.frag`, `rtpipe.*`, includes `*.glsl`) and the MSL twin

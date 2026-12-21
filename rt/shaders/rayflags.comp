@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 460
+// rt.rayflags (compact-SCS path): exercises Vulkan ray-query flags (Opaque, TerminateOnFirstHit,
+// CullBackFacingTriangles, CullFrontFacingTriangles, CullNoOpaque) and dynamic per-lane flags
+// with an empty proceed loop (no candidate intrinsics), matching the Gen1 RT compact Profile 1
+// SCS fast path accelerated by aurora-silicon/mesa#3362.
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const uint RAY_FLAGS = 0x15u;
+layout(constant_id = 1) const bool DYNAMIC_FLAGS = false;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(std430, set = 0, binding = 1) writeonly buffer OUT { float result[]; };
+layout(push_constant) uniform PC {
+   uint nrays;
+   uint nhit;
+   uint width;
+   uint tris_per_layer;
+   float tmax;
+   uint ray_flags;
+   uint pad0;
+   uint pad1;
+} pc;
+
+void main()
+{
+   uint id = gl_GlobalInvocationID.x;
+   if (id >= pc.nrays) return;
+
+   float x, y;
+   if (id < pc.nhit) {
+      uint gx = id % pc.width;
+      uint gy = id / pc.width;
+      uint gh = (pc.nhit + pc.width - 1u) / pc.width;
+      x = 0.05 + (float(gx) + 0.5) / float(pc.width) * 0.90;
+      y = 0.015 + (float(gy) + 0.5) / float(gh) * 0.97;
+   } else {
+      uint m = id - pc.nhit;
+      x = 1.5 + float(m % 64u) * 0.01;
+      y = 0.5;
+   }
+
+   uint flags = RAY_FLAGS;
+   if (DYNAMIC_FLAGS) {
+      uint lane_cull = ((id & 1u) != 0u) ? gl_RayFlagsCullBackFacingTrianglesEXT
+                                        : gl_RayFlagsCullFrontFacingTrianglesEXT;
+      flags = gl_RayFlagsOpaqueEXT |
+              (pc.ray_flags & gl_RayFlagsTerminateOnFirstHitEXT) | lane_cull;
+   }
+
+   rayQueryEXT rq;
+   rayQueryInitializeEXT(rq, tlas, flags, 0xFFu, vec3(x, y, 0.0), 0.001, vec3(0.0, 0.0, 1.0), pc.tmax);
+   while (rayQueryProceedEXT(rq)) {
+   }
+
+   float t = -1.0;
+   if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+      t = rayQueryGetIntersectionTEXT(rq, true);
+   result[id] = t;
+}

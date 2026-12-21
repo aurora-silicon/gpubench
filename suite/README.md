@@ -47,8 +47,8 @@ path: that is what the suite measures.
 | `desc.pool_churn` | Vulkan-only: resets a per-slot linear `VkDescriptorPool` (without `FREE_DESCRIPTOR_SET_BIT`), allocates `sets` (16..4096, default 512) 4-binding descriptor sets in chunks of `batch` (1, 8 or 16; default 1), updates every set, and dispatches a compute shader binding the final set; per-slot outputs are poisoned and checked word for word against a CPU reference | linear descriptor pool bump allocation, set freelist recycling, and descriptor update CPU overhead (`ns_per_set`, `record_cpu_us`) |
 
 Workload patterns found by game-driven driver fixes run from their own plan, `suite/plan-games.txt`
-(`compute.tile_reduce`, `compute.small_dispatches`, `rt.asupdate`, and the Cyberpunk 2077 compute and
-render chunks `games-cp2077-cs` / `games-cp2077-gfx`), so the full-record gate keeps its reference
+(`compute.tile_reduce`, `compute.small_dispatches`, `rt.asupdate`, `rt.rayflags`, and the Cyberpunk 2077 compute,
+render and RT chunks `games-cp2077-cs` / `games-cp2077-gfx` / `games-cp2077-rt`), so the full-record gate keeps its reference
 rows: `tools/run-suite.sh --api vk --bin build/bin --out RECORD --plans suite/plan-games.txt`
 (`--api mtl` on macOS).
 

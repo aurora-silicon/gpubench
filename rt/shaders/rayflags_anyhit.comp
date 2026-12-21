@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 460
+// rt.rayflags (candidate/any-hit fallback contrast path): explicit candidate confirmation loop on a
+// mixed non-opaque + opaque scene with CullBackFacingTriangles. Keeps the 304 B/thread candidate
+// SCS layout as a direct baseline against compact-SCS rayflags.comp while also exercising hardware
+// facing-cull and opaque-commit filtering before software candidate queueing.
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(std430, set = 0, binding = 1) writeonly buffer OUT { float result[]; };
+layout(push_constant) uniform PC {
+   uint nrays;
+   uint nhit;
+   uint width;
+   uint tris_per_layer;
+   float tmax;
+   uint ray_flags;
+   uint pad0;
+   uint pad1;
+} pc;
+
+void main()
+{
+   uint id = gl_GlobalInvocationID.x;
+   if (id >= pc.nrays) return;
+
+   float x, y;
+   if (id < pc.nhit) {
+      uint gx = id % pc.width;
+      uint gy = id / pc.width;
+      uint gh = (pc.nhit + pc.width - 1u) / pc.width;
+      x = 0.05 + (float(gx) + 0.5) / float(pc.width) * 0.90;
+      y = 0.015 + (float(gy) + 0.5) / float(gh) * 0.97;
+   } else {
+      uint m = id - pc.nhit;
+      x = 1.5 + float(m % 64u) * 0.01;
+      y = 0.5;
+   }
+
+   rayQueryEXT rq;
+   rayQueryInitializeEXT(rq, tlas,
+                         gl_RayFlagsCullBackFacingTrianglesEXT,
+                         0xFFu, vec3(x, y, 0.0), 0.001, vec3(0.0, 0.0, 1.0), pc.tmax);
+   while (rayQueryProceedEXT(rq)) {
+      if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+         uint prim = rayQueryGetIntersectionPrimitiveIndexEXT(rq, false);
+         // Even rays accept non-opaque hits on layer 0 of the BLAS (scene layer k=1);
+         // odd rays reject them so traversal continues to opaque layer k=3.
+         if ((id & 1u) == 0u || prim >= pc.tris_per_layer)
+            rayQueryConfirmIntersectionEXT(rq);
+      }
+   }
+
+   float t = -1.0;
+   if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+      t = rayQueryGetIntersectionTEXT(rq, true);
+   result[id] = t;
+}

@@ -31,6 +31,7 @@ int main(int argc, char **argv)
    case RT_TEST_RAYS: rc = rt_vk_rays(&c, &p, &r); break;
    case RT_TEST_TRAV: rc = rt_vk_trav(&c, &p, &r); break;
    case RT_TEST_ASUPDATE: rc = rt_vk_asupdate(&c, &p, &r); break;
+   case RT_TEST_RAYFLAGS: rc = rt_vk_rayflags(&c, &p, &r); break;
    default: rc = rt_vk_scene(&c, &p, &r); break;
    }
    vk_ctx_destroy(&c);
