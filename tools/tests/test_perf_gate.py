@@ -103,13 +103,13 @@ def run_gate(monkeypatch, tmp_path, time_of, blocks=4, noise=None):
     monkeypatch.setattr(gate.Run, "identify", lambda self: None)
     seen = {}
 
-    def measure(case, arm, exe, env, out):
+    def measure(case, arm, exe, env, out, window):
         n = seen[case[0], arm] = seen.get((case[0], arm), 0) + 1
         return time_of(case[0], arm, n)
 
     monkeypatch.setattr(gate, "measure", measure)
     args = gate.argparse.Namespace(base=("a", ""), candidate=("b", ""), bin=tmp_path, out=tmp_path, board="j700",
-                                   noise=None, blocks=blocks, case=["vk-draws", "rt-rays"])
+                                   noise=noise, blocks=blocks, warmup_ms=300, case=["vk-draws", "rt-rays"])
     summary = dict(findings=[], kernel_faults=[])
     return gate.gate(args, summary), summary["cases"], seen
 
@@ -205,6 +205,17 @@ def test_two_different_failures_are_both_shown(crash, monkeypatch, tmp_path):
     assert (verdict, cases["rt-rays"]["verdict"]) == ("INCONCLUSIVE", "FLAKY")
     text = gate.table(dict(cases=cases))
     assert "empty window" in text and "exit 1" in text
+
+
+def test_case_that_is_too_noisy_on_a_mac_is_left_out(monkeypatch, tmp_path):
+    noise = tmp_path / "noise.json"
+    noise.write_text(json.dumps(dict(j700={"rt-rays": 0.07, "vk-draws": 0.06})))
+    verdict, cases, seen = run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)
+    assert (verdict, cases["rt-rays"]["verdict"], cases["vk-draws"]["verdict"]) == ("PASS", "UNSTEADY", "SAME")
+    assert ("rt-rays", "A") not in seen and "too noisy on this Mac" in gate.table(dict(cases=cases))
+    # All cases left out is no answer.
+    noise.write_text(json.dumps(dict(j700={"rt-rays": 0.07, "vk-draws": 0.07})))
+    assert run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)[0] == "INCONCLUSIVE"
 
 
 @pytest.mark.parametrize("skips", [1, 2])
