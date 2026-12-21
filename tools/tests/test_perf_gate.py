@@ -195,16 +195,16 @@ def test_unusable_numbers(arm, bad, expected, monkeypatch, tmp_path):
         assert "unexpected benchmark record" in gate.table(dict(cases=cases))
 
 
-def test_two_different_failures_are_not_a_broken_build(monkeypatch, tmp_path):
+@pytest.mark.parametrize("crash", [1, 2])
+def test_two_different_failures_are_both_shown(crash, monkeypatch, tmp_path):
     def time_of(case, arm, n):
-        if (case, arm, n) == ("rt-rays", "B", 1):
-            raise gate.batch.Flag("empty window")
-        if (case, arm, n) == ("rt-rays", "B", 2):
-            raise gate.batch.Regression("exit 1")
+        if (case, arm) == ("rt-rays", "B") and n <= 2:
+            raise gate.batch.Regression("exit 1") if n == crash else gate.batch.Flag("empty window")
         return 100
     verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
     assert (verdict, cases["rt-rays"]["verdict"]) == ("INCONCLUSIVE", "FLAKY")
-    assert "empty window, then exit 1" in gate.table(dict(cases=cases))
+    text = gate.table(dict(cases=cases))
+    assert "empty window" in text and "exit 1" in text
 
 
 @pytest.mark.parametrize("skips", [1, 2])
