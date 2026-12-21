@@ -185,8 +185,10 @@ class Run:
             first = exc
         try:
             self.once(case, "B")
-        except batch.Regression as exc:
-            if isinstance(first, batch.Flag):
+        except batch.BudgetExpired:
+            raise
+        except (batch.Regression, batch.Flag) as exc:
+            if type(exc) is not type(first):
                 raise Flaky(f"{first}, then {exc}") from exc
             raise
         raise Flaky(str(first)) from first
