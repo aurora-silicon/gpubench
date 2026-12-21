@@ -171,7 +171,7 @@ class Run:
             return self.step(case, "B")
         except batch.Regression as exc:
             self.step(case, "B")
-            raise Flaky(f"failed once, then worked: {exc}") from exc
+            raise Flaky(str(exc)) from exc
 
     def base_skips(self, case):
         try:
