@@ -1821,6 +1821,12 @@ int main(int argc, char **argv)
       if (r.dump_archive[0]) return dump_archive(&p, r.dump_archive);
       if (r.test == RT_TEST_SCENE) return run_scene(&p, &r);
       if (r.test == RT_TEST_ASUPDATE) return run_asupdate(&p, &r);
+      if (r.test == RT_TEST_RAYFLAGS) {
+         for (uint32_t d = 0; d < r.ndepths; d++)
+            rt_result_skip(RT_TEST_RAYFLAGS, &p, &r, r.depths[d],
+                           "rt.rayflags is Vulkan-only (VK_KHR_ray_query ray flags)");
+         return 0;
+      }
       return run_micro(&p, &r, r.test);
    }
 }
