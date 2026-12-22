@@ -193,6 +193,22 @@ def test_broken_and_missing_cases(monkeypatch, tmp_path):
     assert (verdict, cases["rt-rays"]["verdict"]) == ("PASS", "SKIP")
 
 
+@pytest.mark.parametrize("first", ["A", "B"])
+def test_a_gpu_that_stopped_is_not_the_candidates_fault(first, monkeypatch, tmp_path):
+    # From a J316s: the GPU stopped in one process, and every process after it found no device.
+    dead = []
+
+    def stops(case, arm, n):
+        if dead or (case, arm, n) == ("vk-draws", first, 2):
+            dead.append(arm)
+            raise gate.batch.arm_error(arm, f"{arm} {case}: exit 2")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, stops)
+    assert dead[0] == first
+    assert (verdict, cases["vk-draws"]["verdict"]) == ("INCONCLUSIVE", "NO DATA")
+    assert ("restart this Mac" in cases["vk-draws"]["reason"]) == (first == "B")
+
+
 @pytest.mark.parametrize(("arm", "error", "verdicts"), [
     ("A", gate.batch.Flag, ("INCONCLUSIVE", "UNREPEATED")),
     ("B", gate.batch.Regression, ("FAIL", "BROKEN"))])

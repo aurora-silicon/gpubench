@@ -219,8 +219,21 @@ class Run:
         except (batch.Regression, batch.Flag) as exc:
             if type(exc) is not type(first):
                 raise Flaky(f"{first}, then {exc}") from exc
+            self.still_works(case, exc)
             raise
         raise Flaky(str(first)) from first
+
+    def still_works(self, case, failure):
+        """A GPU that stopped for good fails every build. Only a base that still runs proves that the candidate is at fault."""
+        try:
+            self.once(case, "A")
+        except batch.BudgetExpired:
+            raise
+        except Skip:
+            pass
+        except (batch.Regression, batch.Flag) as exc:
+            raise batch.Flag(f"{failure}, but the base fails right after it too ({exc}): "
+                             "restart this Mac and measure again") from failure
 
     def base_skips(self, case):
         try:
