@@ -126,11 +126,12 @@ def judge(blocks, noise=0.0):
     """Judge one case. `noise` is the Mac's calibrated standard deviation of a block's change.
 
     A few blocks can agree by chance, so the calibrated noise is a lower limit
-    for the standard error. The band is three standard errors, at least FLOOR.
+    for the blocks' standard error. The band is three standard errors, at least FLOOR.
 
     On some Macs a whole process now and then runs at another speed. One of
     them spoils its block. So if the blocks show no change and their band is
     wide, the medians over all processes decide, if their band is narrower.
+    That band comes from this run alone, without the calibrated noise.
     """
     changes = [block_change(b) for b in blocks]
     sigma = max(stdev(changes), noise)
@@ -163,6 +164,7 @@ class Run:
         self.bins = {api: args.bin.resolve() / f"gpubench-{api}" for api in ("gl", "vk", "rt-vk")}
         self.summary = summary
         self.blocks, self.dropped = {}, {}
+        self.candidate_silent = set()  # Cases without a number because of the candidate, never excused as noise.
         self.window = summary["window"] = dict(WINDOW, warmup_ms=args.warmup_ms)
         summary["executors_sha256"] = {api: batch.digest(exe) for api, exe in self.bins.items()}
         self.journal = batch.KernelJournal(summary["kernel_faults"])
@@ -201,6 +203,8 @@ class Run:
             raise
         except batch.Flag as exc:
             self.dropped[case[0]] = ("NO DATA", str(exc))
+            if arm == "B":
+                self.candidate_silent.add(case[0])
         else:
             self.blocks.setdefault(case[0], []).append(block)
 
@@ -278,7 +282,7 @@ def gate(args, summary):
         name = case[0]
         if name in run.dropped:
             verdict, reason = run.dropped[name]
-            if verdict == "NO DATA" and name in unsteady:
+            if verdict == "NO DATA" and name in unsteady and name not in run.candidate_silent:
                 verdict = "UNSTEADY"
             results[name] = dict(verdict=verdict, reason=reason)
         else:
@@ -307,11 +311,17 @@ def gate(args, summary):
                                         reason=f"the repeat gave no result: {again['reason']}")
                 continue
             both = judge(blocks + run.blocks[case[0]], noise.get(case[0], 0.0))
-            results[case[0]] = dict(both, first_change=result["change"], second_change=again["change"])
-            if again["verdict"] in ("SAME", "FASTER"):
+            results[case[0]] = dict(both, first_change=result["change"], second_change=again["change"],
+                                    second_method=again["method"])
+            # The medians of a noisy repeat don't clear a case that both rounds together still show as slower.
+            cleared = again["method"] == "blocks" or both["verdict"] != "SLOWER"
+            if again["verdict"] in ("SAME", "FASTER") and cleared:
                 results[case[0]]["verdict"] = "UNCONFIRMED"
-            elif again["verdict"] in ("NOISY", "UNSTEADY") or both["verdict"] != "SLOWER":
+            elif again["verdict"] != "SLOWER":
                 results[case[0]].update(verdict="UNREPEATED", reason="the repeat was too noisy to tell")
+            elif both["verdict"] != "SLOWER":
+                results[case[0]].update(verdict="UNREPEATED",
+                                        reason="slower in both rounds, but not clearly over all processes")
     finally:
         run.journal.drain()
         run.clients.finish(run.journal.last_arm, run.journal.last_step)

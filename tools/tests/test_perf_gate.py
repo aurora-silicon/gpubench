@@ -234,6 +234,28 @@ def test_slowdown_survives_a_noisy_repeat(monkeypatch, tmp_path):
     assert "too noisy" in gate.table(dict(cases=cases))
 
 
+def test_medians_of_the_repeat_do_not_clear_a_slowdown(monkeypatch, tmp_path):
+    # Four of eight candidate processes at half speed in the first round, two in the repeat.
+    def time_of(case, arm, n):
+        return 200 if (case, arm) == ("rt-rays", "B") and n in {1, 3, 5, 7, 9, 13} else 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("INCONCLUSIVE", "UNREPEATED")
+    assert (cases["rt-rays"]["method"], cases["rt-rays"]["second_method"]) == ("blocks", "medians")
+
+
+def test_candidate_without_a_number_is_not_excused_as_noise(monkeypatch, tmp_path):
+    noise = noise_file(tmp_path, {"rt-rays": 0.07, "vk-draws": 0.002})
+    found = {}
+    for silent in "AB":
+        def time_of(case, arm, n):
+            if (case, arm) == ("rt-rays", silent) and n in {3, 4}:
+                raise gate.batch.Flag("empty window")
+            return 100
+        verdict, cases, _ = run_gate(monkeypatch, tmp_path, time_of, noise=noise)
+        found[silent] = verdict, cases["rt-rays"]["verdict"]
+    assert found == dict(A=("PASS", "UNSTEADY"), B=("INCONCLUSIVE", "NO DATA"))
+
+
 @pytest.mark.parametrize(("arm", "bad", "expected"), [
     ("A", {3}, ("PASS", "SAME")),
     ("A", {3, 4}, ("INCONCLUSIVE", "NO DATA")),
