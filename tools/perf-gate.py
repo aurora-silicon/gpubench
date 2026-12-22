@@ -125,13 +125,13 @@ def judge(blocks, noise=0.0):
     for the standard error. The band is three standard errors, at least FLOOR.
 
     On some Macs a whole process now and then runs at another speed. One of
-    them spoils its block, so a wide band is replaced by the one of the medians
-    over all processes, if that is narrower.
+    them spoils its block. So if the blocks show no change and their band is
+    wide, the medians over all processes decide, if their band is narrower.
     """
     changes = [block_change(b) for b in blocks]
     sigma = max(stdev(changes), noise)
     method, change, band = "blocks", median(changes), max(FLOOR, 3 * sigma / math.sqrt(len(changes)))
-    if band > SWITCH:
+    if band > SWITCH and abs(change) <= band:
         middle, narrower = median_change(blocks)
         if narrower < band:
             method, change, band = "medians", middle, narrower

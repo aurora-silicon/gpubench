@@ -46,7 +46,8 @@ def test_calibrated_noise_widens_the_band():
 
 
 def test_wide_band_still_reports_a_clear_change():
-    wide = [dict(A=[1.0, 1.0], B=[r, r]) for r in (0.414, 0.35, 0.60, 0.50)]
+    # From a J700: the first block ran before the Mac was warm.
+    wide = [dict(A=[1.0, 1.0], B=[r, r]) for r in (0.414, 0.482, 0.480, 0.481)]
     result = gate.judge(wide)
     assert result["band"] > gate.WIDEST and result["verdict"] == "FASTER"
 
@@ -61,13 +62,23 @@ def stray(change, strays):
     return out
 
 
-@pytest.mark.parametrize("strays", [{0}, {1, 6}, {0, 5, 11}])
+@pytest.mark.parametrize("strays", [{0}, {1, 6}, {0, 5, 10}])
 @pytest.mark.parametrize(("change", "expected"), [(0.0, "SAME"), (0.08, "SLOWER"), (-0.08, "FASTER")])
 def test_stray_processes_do_not_hide_the_answer(change, expected, strays):
     result = gate.judge(stray(change, strays), noise=0.1)
     assert (result["verdict"], result["method"]) == (expected, "medians")
     assert result["change"] == pytest.approx(change, abs=0.01)
     assert result["head_us"] / result["base_us"] == pytest.approx(1 + result["change"])
+
+
+def test_medians_do_not_overrule_a_clear_slowdown():
+    # Three of the eight candidate processes take twice as long. Their median alone would say nothing happened.
+    partly = blocks(0.0)
+    for block in partly[:3]:
+        block["B"][0] *= 2
+    assert gate.median_change(partly)[0] < gate.FLOOR
+    result = gate.judge(partly)
+    assert (result["verdict"], result["method"]) == ("SLOWER", "blocks")
 
 
 def test_an_even_split_between_two_speeds_is_noisy():
