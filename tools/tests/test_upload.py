@@ -86,6 +86,36 @@ class UploadTests(unittest.TestCase):
             self.assertEqual(env["VK_DRIVER_FILES"], "asahi_icd.json")
             self.assertEqual(env["MESA_LOG_FILE"], "<home>/tmp/mesa.log")
 
+    def test_default_device_name_is_not_the_computer_name(self) -> None:
+        for device, host in (
+            ("Alices-MacBook-Pro", "Alices-MacBook-Pro.local"),
+            ("alice-mbp", "alice-mbp"),
+            ("alice-mbp.lan", "alice-mbp.lan"),
+        ):
+            for gpu, expected in (({"name": "Apple M5 Pro"}, "Apple M5 Pro"), (None, "unknown")):
+                with self.subTest(device=device, gpu=gpu), tempfile.TemporaryDirectory() as tmp:
+                    rec = Path(tmp) / "rec"
+                    _write_record(rec)
+                    path = rec / "meta.json"
+                    meta = json.loads(path.read_text(encoding="utf-8"))
+                    meta.update(device=device, host=host, gpu=gpu)
+                    path.write_text(json.dumps(meta), encoding="utf-8")
+                    event, encoded, _ = upload.build_event(rec)
+                    self.assertNotIn("alice-mbp.lan", encoded.decode("utf-8"))
+                    data = event["data"]
+                    assert isinstance(data, dict)
+                    self.assertEqual(data["device"], expected)
+                    self.assertEqual(data["meta"]["device"], expected)
+                    self.assertEqual(data["meta"]["host"], expected)
+
+    def test_result_rows_have_no_home_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = Path(tmp) / "rec"
+            _write_record(rec, results=[
+                {"test": "t", "status": "fail", "error": "cannot open /home/alice/src/t.spv"}])
+            _, encoded, _ = upload.build_event(rec)
+            self.assertNotIn("alice/src", encoded.decode("utf-8"))
+
     def test_compacts_samples_when_exceeding_max_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             rec = Path(tmp) / "rec"

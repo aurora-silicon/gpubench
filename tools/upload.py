@@ -57,12 +57,26 @@ def _sanitize_tree(value: object) -> object:
     return value
 
 
+def _is_computer_name(device: str, host: object) -> bool:
+    """The runners name the device after the computer unless --device is given."""
+    if not isinstance(host, str) or not host.strip():
+        return False
+    host = host.strip().lower()
+    return device.lower() in (host, host.split(".")[0])
+
+
 def sanitize_meta(raw_meta: dict[str, object]) -> dict[str, object]:
     """Strip hostnames and local user paths while keeping hardware/driver facts."""
     meta = copy.deepcopy(raw_meta)
     device = meta.get("device")
     if isinstance(device, str) and device.strip():
-        meta["host"] = device.strip()
+        device = device.strip()
+        if _is_computer_name(device, meta.get("host")):
+            gpu = meta.get("gpu")
+            name = gpu.get("name") if isinstance(gpu, dict) else None
+            device = name if isinstance(name, str) and name.strip() else "unknown"
+            meta["device"] = device
+        meta["host"] = device
     else:
         meta.pop("host", None)
 
@@ -153,6 +167,7 @@ def build_event(
     """
     raw_meta, results = load_record(record_dir)
     meta = sanitize_meta(raw_meta)
+    results = [_sanitize_tree(row) for row in results]  # type: ignore[misc]
     summary = summarize_results(results)
 
     driver = meta.get("driver")
