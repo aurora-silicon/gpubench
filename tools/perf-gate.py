@@ -38,6 +38,7 @@ ORDERS = ("ABBA", "BAAB")
 WINDOW = dict(warmup_ms=300, runs=3, run_ms=300)
 FLOOR = 0.03       # Changes below this never fail.
 WIDEST = 0.10      # A wider noise band could hide a real slowdown.
+SWITCH = 0.06      # Above this band, stray processes are the likely cause: try the medians.
 EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
 
 
@@ -108,16 +109,32 @@ def block_change(block):
     return sum(math.log(b) for b in block["B"]) / 2 - sum(math.log(a) for a in block["A"]) / 2
 
 
+def median_change(blocks):
+    """Log ratio of the median processes, and its band. A few stray processes move neither."""
+    logs = {arm: [math.log(x) for b in blocks for x in b[arm]] for arm in "AB"}
+    middle = {arm: median(v) for arm, v in logs.items()}
+    # 1.4826 turns a median deviation into a standard deviation, 1.2533 is the price of a median over a mean.
+    variance = sum((1.4826 * median(abs(x - middle[arm]) for x in v)) ** 2 / len(v) for arm, v in logs.items())
+    return middle["B"] - middle["A"], max(FLOOR, 3 * 1.2533 * math.sqrt(variance))
+
+
 def judge(blocks, noise=0.0):
     """Judge one case. `noise` is the Mac's calibrated standard deviation of a block's change.
 
     A few blocks can agree by chance, so the calibrated noise is a lower limit
     for the standard error. The band is three standard errors, at least FLOOR.
+
+    On some Macs a whole process now and then runs at another speed. One of
+    them spoils its block, so a wide band is replaced by the one of the medians
+    over all processes, if that is narrower.
     """
     changes = [block_change(b) for b in blocks]
     sigma = max(stdev(changes), noise)
-    band = max(FLOOR, 3 * sigma / math.sqrt(len(changes)))
-    change = median(changes)
+    method, change, band = "blocks", median(changes), max(FLOOR, 3 * sigma / math.sqrt(len(changes)))
+    if band > SWITCH:
+        middle, narrower = median_change(blocks)
+        if narrower < band:
+            method, change, band = "medians", middle, narrower
     if change > band:
         verdict = "SLOWER"
     elif change < -band:
@@ -126,10 +143,12 @@ def judge(blocks, noise=0.0):
         verdict = "NOISY"
     else:
         verdict = "SAME"
-    # Geometric means: both arms see the same share of a drift, so their ratio stays the change.
-    samples = {arm: math.exp(sum(math.log(x) for b in blocks for x in b[arm]) / (2 * len(blocks))) for arm in "AB"}
+    # Averages that belong to the method, so that their ratio is close to the change.
+    logs = {arm: [math.log(x) for b in blocks for x in b[arm]] for arm in "AB"}
+    middle = median if method == "medians" else lambda v: sum(v) / len(v)
+    samples = {arm: math.exp(middle(v)) for arm, v in logs.items()}
     return dict(verdict=verdict, base_us=samples["A"], head_us=samples["B"], change=math.expm1(change),
-                band=band, sigma=sigma, blocks=[math.expm1(c) for c in changes])
+                band=band, method=method, sigma=sigma, blocks=[math.expm1(c) for c in changes])
 
 
 class Run:
@@ -180,13 +199,6 @@ class Run:
             self.dropped[case[0]] = ("NO DATA", str(exc))
         else:
             self.blocks.setdefault(case[0], []).append(block)
-
-    def smoke(self, case, sigma):
-        """Run a case that is too noisy to judge once per build. Only a candidate that breaks it counts."""
-        self.block(case, "AB")
-        self.blocks.pop(case[0], None)
-        if self.dropped.get(case[0], ("",))[0] not in ("BROKEN", "SKIP"):
-            self.dropped[case[0]] = ("UNSTEADY", f"{sigma:.0%} between blocks of the same build")
 
     def candidate(self, case):
         """One candidate process. A failure has to happen twice in a row to count, but a single one stays visible."""
@@ -240,24 +252,24 @@ def gate(args, summary):
         if (known["window"], known["settings"]) != (run.window, settings()):
             raise batch.Flag(f"the noise file was measured with another warm-up or other cases, calibrate {args.board} again")
         noise = known["noise"]
-    unsteady = {}
-    if args.base[0] != args.candidate[0]:  # Same-build runs measure the noise of every case.
-        unsteady = {c[0]: noise[c[0]] for c in cases if 3 * noise.get(c[0], 0) / math.sqrt(args.blocks) > WIDEST}
+    # A case known to be this noisy on this Mac is judged when it can be, and doesn't spoil the run when it can't.
+    unsteady = {name for name, sigma in noise.items() if 3 * sigma / math.sqrt(args.blocks) > WIDEST}
 
     def publish(case):
         name = case[0]
         if name in run.dropped:
             verdict, reason = run.dropped[name]
+            if verdict == "NO DATA" and name in unsteady:
+                verdict = "UNSTEADY"
             results[name] = dict(verdict=verdict, reason=reason)
         else:
             results[name] = judge(run.blocks[name], noise.get(name, 0.0))
+            if results[name]["verdict"] == "NOISY" and name in unsteady:
+                results[name]["verdict"] = "UNSTEADY"
 
     try:
         with run.journal.observe("A", "identity"):
             run.identify()
-        for case in cases:
-            if case[0] in unsteady:
-                run.smoke(case, unsteady[case[0]])
         run.rounds(cases, args.blocks)
         for case in cases:
             publish(case)
@@ -279,7 +291,7 @@ def gate(args, summary):
             results[case[0]] = dict(both, first_change=result["change"], second_change=again["change"])
             if again["verdict"] in ("SAME", "FASTER"):
                 results[case[0]]["verdict"] = "UNCONFIRMED"
-            elif again["verdict"] == "NOISY" or both["verdict"] != "SLOWER":
+            elif again["verdict"] in ("NOISY", "UNSTEADY") or both["verdict"] != "SLOWER":
                 results[case[0]].update(verdict="UNREPEATED", reason="the repeat was too noisy to tell")
     finally:
         run.journal.drain()
@@ -307,7 +319,7 @@ def table(summary):
         return f"{us / 1000:.2f} ms" if us >= 1000 else f"{us:.1f} µs"
     words = dict(SLOWER="**slower**", FASTER="faster", SAME="same", UNCONFIRMED="same (first run not confirmed)",
                  NOISY="too noisy to tell", UNREPEATED="**slower, not confirmed**", BROKEN="**broken**",
-                 FLAKY="**failed once**", SKIP="not supported", UNSTEADY="not timed, too noisy on this Mac")
+                 FLAKY="**failed once**", SKIP="not supported", UNSTEADY="too noisy to tell, usual on this Mac")
     reason = lambda r: ": " + " ".join(r["reason"].replace("|", "/").split())[:160] if r.get("reason") else ""
     lines = ["| case | base | head | change in time | noise band | result |", "|---|--:|--:|--:|--:|---|"]
     for name, r in summary["cases"].items():

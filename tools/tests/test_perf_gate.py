@@ -42,15 +42,37 @@ def test_shared_drift_cancels():
 def test_calibrated_noise_widens_the_band():
     quiet = blocks(0.05, noise=0.0)
     assert gate.judge(quiet)["verdict"] == "SLOWER"
-    assert gate.judge(quiet, noise=0.05)["verdict"] == "SAME"
-    assert gate.judge(quiet, noise=0.10)["verdict"] == "NOISY"
+    assert gate.judge(quiet, noise=0.0375)["verdict"] == "SAME"
 
 
 def test_wide_band_still_reports_a_clear_change():
-    # From a J700: the first block ran before the Mac was warm.
-    wide = [dict(A=[1.0, 1.0], B=[r, r]) for r in (0.414, 0.482, 0.480, 0.481)]
+    wide = [dict(A=[1.0, 1.0], B=[r, r]) for r in (0.414, 0.35, 0.60, 0.50)]
     result = gate.judge(wide)
     assert result["band"] > gate.WIDEST and result["verdict"] == "FASTER"
+
+
+def stray(change, strays):
+    """Quiet blocks in which some processes, numbered from 0, ran at another speed. Seen with gl-postfx on M1 and M2."""
+    out, k = blocks(change), 0
+    for i, block in enumerate(out):
+        for arm, slot in zip(gate.ORDERS[i % 2], (0, 0, 1, 1)):
+            block[arm][slot] *= 0.72 if k in strays else 1
+            k += 1
+    return out
+
+
+@pytest.mark.parametrize("strays", [{0}, {1, 6}, {0, 5, 11}])
+@pytest.mark.parametrize(("change", "expected"), [(0.0, "SAME"), (0.08, "SLOWER"), (-0.08, "FASTER")])
+def test_stray_processes_do_not_hide_the_answer(change, expected, strays):
+    result = gate.judge(stray(change, strays), noise=0.1)
+    assert (result["verdict"], result["method"]) == (expected, "medians")
+    assert result["change"] == pytest.approx(change, abs=0.01)
+    assert result["head_us"] / result["base_us"] == pytest.approx(1 + result["change"])
+
+
+def test_an_even_split_between_two_speeds_is_noisy():
+    # Both base processes of the first and third block, both candidate processes of the others.
+    assert gate.judge(stray(0.0, {0, 3, 4, 7, 8, 11, 12, 15}))["verdict"] == "NOISY"
 
 
 @pytest.mark.parametrize(("verdicts", "findings", "expected"), [
@@ -214,14 +236,28 @@ def test_two_different_failures_are_both_shown(crash, monkeypatch, tmp_path):
     assert "empty window" in text and "exit 1" in text
 
 
-def test_case_that_is_too_noisy_on_a_mac_is_left_out(monkeypatch, tmp_path):
+def test_case_known_to_be_noisy_does_not_spoil_the_run(monkeypatch, tmp_path):
+    """It is still timed: only a run without an answer is put down to the Mac."""
+    def noisy(case, arm, n):  # In every block one of the builds runs at half speed, in turn.
+        return 200 if (arm == "A") == ((n - 1) // 2 % 2 == 0) else 100
+
+    def split(case, arm, n):
+        return noisy(case, arm, n) if case == "rt-rays" else 100
     noise = noise_file(tmp_path, {"rt-rays": 0.07, "vk-draws": 0.06})
-    verdict, cases, seen = run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, split, noise=noise)
     assert (verdict, cases["rt-rays"]["verdict"], cases["vk-draws"]["verdict"]) == ("PASS", "UNSTEADY", "SAME")
-    assert (seen["rt-rays", "A"], seen["rt-rays", "B"]) == (1, 1) and "not timed, too noisy on this Mac" in gate.table(dict(cases=cases))
-    # All cases left out is no answer.
+    assert "usual on this Mac" in gate.table(dict(cases=cases))
+    assert run_gate(monkeypatch, tmp_path, split)[0] == "INCONCLUSIVE"  # Without the calibration it is a surprise.
+
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("PASS", "SAME")
+    verdict, cases, _ = run_gate(
+        monkeypatch, tmp_path, lambda case, arm, n: 120 if (case, arm) == ("rt-rays", "B") else 100, noise=noise)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("FAIL", "SLOWER")
+
+    # No answer from any case is no answer.
     noise_file(tmp_path, {"rt-rays": 0.07, "vk-draws": 0.07})
-    assert run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise)[0] == "INCONCLUSIVE"
+    assert run_gate(monkeypatch, tmp_path, noisy, noise=noise)[0] == "INCONCLUSIVE"
 
 
 def test_noise_from_another_warm_up_is_refused(monkeypatch, tmp_path):
@@ -229,7 +265,7 @@ def test_noise_from_another_warm_up_is_refused(monkeypatch, tmp_path):
         run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=noise_file(tmp_path, {}, warmup=1500))
 
 
-def test_left_out_case_still_has_to_work(monkeypatch, tmp_path):
+def test_noisy_case_still_has_to_work(monkeypatch, tmp_path):
     noise = noise_file(tmp_path, {"rt-rays": 0.07})
 
     def broken(case, arm, n):
