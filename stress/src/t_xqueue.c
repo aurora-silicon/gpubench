@@ -74,9 +74,12 @@ t_xq_order(struct st_run *r)
          return st_fail(r, "semaphores: %s", st_vkr(vr));
 
    uint32_t *v = s->buf.map;
-   uint64_t per_mode[ORD_MODES] = {0};
-   for (uint64_t batch = 0; st_time_left(r) && !r->errors; batch++) {
-      enum ord_mode mode = (enum ord_mode)(batch % ORD_MODES);
+   uint64_t per_mode[ORD_MODES] = {0}, wrong_host = 0;
+   for (uint64_t batch = 0; st_time_left(r) && r->errors == wrong_host; batch++) {
+      /* The second half only does host signals with short pauses, which gives many more chances for a consumer to read
+       * what was there before the host's write. Wrong host values are counted, everything else stops the test. */
+      bool host_only = st_elapsed(r) > r->budget_ns / 2;
+      enum ord_mode mode = host_only ? ORD_HOST : (enum ord_mode)(batch % ORD_MODES);
       int qa = (int)st_rand_range(r, 0, nq - 1), qb = (qa + 1 + (int)st_rand_range(r, 0, nq - 2)) % nq;
       uint32_t mark[ORD_SLOTS];
       memset(v, 0, s->buf.size);
@@ -120,7 +123,7 @@ t_xq_order(struct st_run *r)
       if (!sr && mode == ORD_HOST) {
          for (int i = 0; i < ORD_SLOTS && !sr; i++) {
             if (st_rand_range(r, 0, 3) == 0)
-               st_sleep_ns(st_rand_range(r, 0, 2000) * 1000ull);
+               st_sleep_ns(st_rand_range(r, 0, host_only ? 20 : 2000) * 1000ull);
             v[i * ORD_STRIDE + 5] = mark[i];
             VkSemaphoreSignalInfo si = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = s->host[i],
                                         .value = s->hostv[i]};
@@ -140,9 +143,11 @@ t_xq_order(struct st_run *r)
          const uint32_t *w = v + i * ORD_STRIDE;
          r->checks++;
          if (mode == ORD_HOST) {
-            if (w[6] != mark[i])
+            if (w[6] != mark[i]) {
+               wrong_host++;
                st_fail(r, "host_signal batch %llu slot %d: consumer read %08x, host wrote %08x before the signal",
                        (unsigned long long)batch, i, w[6], mark[i]);
+            }
          } else if (w[1] != 0 || w[2] != 1 || w[3] != 2 || w[4] != 3 || w[5] != mark[i] || w[6] != mark[i] ||
                     w[0] != 4) {
             st_fail(r,
@@ -160,6 +165,7 @@ t_xq_order(struct st_run *r)
       st_metric(r, n, (double)per_mode[m]);
    }
    st_metric(r, "pairs_per_batch", ORD_SLOTS);
+   st_metric(r, "wrong_host_values", (double)wrong_host);
    if (!r->errors)
       st_dev_destroy(&s->d);
    return st_verdict(r);
