@@ -2,34 +2,47 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """compare.py <linux.jsonl|record-dir> <macos.jsonl|record-dir> [--markdown] [--test rt.scene]
 
-Joins two sets of rt results on (test, params, mode, depth) (records/SCHEMA.md) and prints, per
+Joins two sets of rt results on (test, params, mode, depth, tag) (records/SCHEMA.md) and prints, per
 configuration, the primary metric on both sides with the ratio, and for rt.scene the per-pass GPU
 times, so the pass where Linux falls behind most stands out.
 """
 import argparse
+import importlib.util
 import json
 import os
+from pathlib import Path
 import sys
+
+_spec = importlib.util.spec_from_file_location("gb_compare", Path(__file__).resolve().parents[2] / "tools" / "compare.py")
+gb_compare = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gb_compare)
 
 PASSES = ["gpu_update_us", "gpu_as_us", "gpu_raster_us", "gpu_rt_us", "gpu_composite_us", "gpu_us"]
 
 
-def load(path):
-    if os.path.isdir(path):
-        path = os.path.join(path, "results.jsonl")
-    out = {}
-    for line in open(path):
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            d = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if d.get("schema") != "gpubench-result/1" or d.get("lane") != "rt":
-            continue
-        key = (d["test"], json.dumps(d.get("params", {}), sort_keys=True), d.get("mode"), d.get("depth"), d.get("tag", ""))
-        out[key] = d
+def key(d):
+    return d["test"], json.dumps(d.get("params", {}), sort_keys=True), d.get("mode"), d.get("depth"), d.get("tag", "")
+
+
+def load(paths):
+    """The rt results of one or more records by key; of a repeated key, the last ok row."""
+    rows = []
+    for path in paths:
+        if os.path.isdir(path):
+            path = os.path.join(path, "results.jsonl")
+        for line in open(path):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if d.get("schema") == "gpubench-result/1" and d.get("lane") == "rt":
+                rows.append(d)
+    out, repeated = gb_compare.one_per_key(rows, key)
+    if repeated:
+        print(f"{' '.join(paths)}: repeated rows left out: {len(repeated)}", file=sys.stderr)
     return out
 
 
@@ -53,7 +66,7 @@ def main():
     ap.add_argument("--markdown", action="store_true")
     ap.add_argument("--test")
     a = ap.parse_args()
-    L, M = load(a.linux), load(a.macos)
+    L, M = load([a.linux]), load([a.macos])
     keys = [k for k in L if k in M and (not a.test or k[0] == a.test)]
     keys.sort(key=lambda k: (k[0], k[1], k[3]))
     md = a.markdown

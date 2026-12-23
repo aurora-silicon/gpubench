@@ -6,4 +6,4 @@ Vulkan ray queries and Metal intersection queries implement the inline traversal
 
 Scene frames share resources and have dependencies: Vulkan uses explicit barriers, while Metal uses hazard tracking. Timestamp instrumentation, compiler output, acceleration-structure build choices, operating conditions, and API implementation differences remain relevant. [README.md](README.md) documents the exact scene and timing method.
 
-The Neo macOS record includes RT configurations; the M5 Pro record currently covers only the standard suite. No Linux RT performance records are published in this release.
+[records/](../records/README.md) lists which macOS and Linux records include RT configurations.

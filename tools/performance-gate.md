@@ -47,11 +47,11 @@ record eligibility failure even if the matching macOS case is noncomparable.
 The identity is lane, test, canonical deep parameters, mode, depth, tag and
 effective stamps. Missing/null/default RT stamps means `passes`; explicit
 `frame` remains distinct. Other lanes default to `default`. Tags preserve
-repeated RT work in different sweeps. The old descriptive `compare.py` key
-omits these fields and can collapse 16 legitimate records to 193; it is not
-the full qualification gate. An exact repeated identity is an error, never a
-last-row overwrite. Runs, run_ms and warmup_ms must match outside the identity,
-so a short smoke run cannot qualify a full sampling configuration.
+repeated RT work in different sweeps. `compare.py` uses the same identity, but
+it is descriptive and not the full qualification gate. An exact repeated
+identity is an error, never a last-row overwrite. Runs, run_ms and warmup_ms
+must match outside the identity, so a short smoke run cannot qualify a full
+sampling configuration.
 
 Primary names, units and higher/lower direction must match. Comparison uses raw
 finite medians without rounding or ratio thresholds. Signed values, including

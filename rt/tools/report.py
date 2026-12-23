@@ -4,7 +4,7 @@
 
 Markdown summary of rt records: the preset ladder (FPS, 1% low, per-pass GPU ms, rays/s) per OS
 and the Linux/macOS ratio per pass, the AS build table, rays/s against queue depth, and the sweep
-falloff points (sweep.py). Several files per side are merged (later results win).
+falloff points (sweep.py). Several files per side are merged (the last ok result wins).
 """
 import argparse
 import json
@@ -13,30 +13,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep  # noqa: E402
+from compare import load  # noqa: E402
 
 PASSES = ["gpu_update_us", "gpu_as_us", "gpu_raster_us", "gpu_rt_us", "gpu_composite_us"]
 PRESETS = ["raster", "light", "medium", "solarbay", "heavy", "extreme"]
-
-
-def load(paths):
-    out = {}
-    for p in paths or []:
-        if os.path.isdir(p):
-            p = os.path.join(p, "results.jsonl")
-        for line in open(p):
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if d.get("schema") != "gpubench-result/1" or d.get("lane") != "rt":
-                continue
-            key = (d["test"], json.dumps(d.get("params", {}), sort_keys=True), d.get("mode"), d.get("depth"),
-                   d.get("tag", ""))
-            out[key] = d
-    return out
 
 
 def med(d, m, scale=1.0):
@@ -72,7 +52,7 @@ def main():
     ap.add_argument("--macos", nargs="*")
     ap.add_argument("--out")
     a = ap.parse_args()
-    L, M = load(a.linux), load(a.macos)
+    L, M = load(a.linux), load(a.macos or [])
     out = []
     sides = [("Linux", L)] + ([("macOS", M)] if M else [])
     out.append("## rt.scene presets (default depth 2 unless noted)\n")
