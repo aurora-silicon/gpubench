@@ -86,18 +86,18 @@
       ]
     },
     "noise": {
-      "gl-compute": 0.0376,
-      "gl-draws": 0.0027,
-      "gl-postfx": 0.0456,
-      "rt-cull": 0.0026,
-      "rt-first-hit": 0.0337,
-      "rt-rays": 0.0122,
-      "vk-bindless": 0.042,
-      "vk-draws": 0.0122,
-      "vk-fp16": 0.0284,
-      "vk-gbuffer": 0.111,
-      "vk-lighting": 0.0081,
-      "vk-postfx": 0.271
+      "gl-compute": 0.0333,
+      "gl-draws": 0.0029,
+      "gl-postfx": 0.0386,
+      "rt-cull": 0.0027,
+      "rt-first-hit": 0.0286,
+      "rt-rays": 0.0101,
+      "vk-bindless": 0.0345,
+      "vk-draws": 0.0102,
+      "vk-fp16": 0.0361,
+      "vk-gbuffer": 0.0906,
+      "vk-lighting": 0.0074,
+      "vk-postfx": 0.2506
     }
   },
   "j413": {
@@ -288,18 +288,18 @@
       ]
     },
     "noise": {
-      "gl-compute": 0.0045,
-      "gl-draws": 0.0042,
-      "gl-postfx": 0.0227,
-      "rt-cull": 0.0038,
-      "rt-first-hit": 0.0029,
-      "rt-rays": 0.0028,
-      "vk-bindless": 0.0039,
-      "vk-draws": 0.0194,
-      "vk-fp16": 0.1043,
-      "vk-gbuffer": 0.015,
-      "vk-lighting": 0.0,
-      "vk-postfx": 0.1122
+      "gl-compute": 0.0158,
+      "gl-draws": 0.005,
+      "gl-postfx": 0.0609,
+      "rt-cull": 0.0051,
+      "rt-first-hit": 0.0097,
+      "rt-rays": 0.004,
+      "vk-bindless": 0.0117,
+      "vk-draws": 0.0183,
+      "vk-fp16": 0.1521,
+      "vk-gbuffer": 0.025,
+      "vk-lighting": 0.0048,
+      "vk-postfx": 0.0703
     }
   },
   "j616s": {
@@ -403,6 +403,212 @@
       "vk-gbuffer": 0.0046,
       "vk-lighting": 0.0016,
       "vk-postfx": 0.0043
+    }
+  },
+  "j615": {
+    "window": {
+      "warmup_ms": 300,
+      "runs": 3,
+      "run_ms": 300
+    },
+    "settings": {
+      "rt-frame-query": [
+        "rt.frame",
+        1,
+        "kind=dynamic"
+      ],
+      "rt-frame-pipeline": [
+        "rt.frame",
+        1,
+        "kind=pipeline"
+      ],
+      "rt-cull": [
+        "rt.rayflags",
+        1,
+        "kind=opaque_cull_back"
+      ],
+      "rt-first-hit": [
+        "rt.rayflags",
+        1,
+        "kind=opaque_first_cull_back"
+      ],
+      "rt-rays": [
+        "rt.rays",
+        1,
+        "kind=incoherent"
+      ],
+      "vk-postfx": [
+        "render.postfx",
+        1,
+        "res=1080p",
+        "msaa=4"
+      ],
+      "vk-gbuffer": [
+        "render.gbuf_opaque",
+        2,
+        "res=t2",
+        "passes=6",
+        "draws=240"
+      ],
+      "vk-draws": [
+        "render.dx11_draws",
+        4,
+        "draws=4800"
+      ],
+      "vk-bindless": [
+        "render.bindless_ubo",
+        1,
+        "mode=ubo_vec4",
+        "draws=2048"
+      ],
+      "vk-lighting": [
+        "compute.tiled_lighting",
+        1,
+        "res=t2",
+        "steps=16",
+        "mode=direct"
+      ],
+      "vk-fp16": [
+        "compute.fp16",
+        1,
+        "mode=gemv"
+      ],
+      "gl-postfx": [
+        "render.postfx",
+        2,
+        "res=1080p",
+        "msaa=1"
+      ],
+      "gl-draws": [
+        "render.draws",
+        4,
+        "mode=direct",
+        "draws=4096"
+      ],
+      "gl-compute": [
+        "compute.image",
+        4,
+        "res=1080p"
+      ]
+    },
+    "noise": {
+      "gl-compute": 0.008,
+      "gl-draws": 0.0034,
+      "gl-postfx": 0.0019,
+      "rt-cull": 0.0008,
+      "rt-first-hit": 0.0007,
+      "rt-frame-pipeline": 0.0005,
+      "rt-frame-query": 0.0008,
+      "rt-rays": 0.0047,
+      "vk-bindless": 0.0026,
+      "vk-draws": 0.0052,
+      "vk-fp16": 0.0052,
+      "vk-gbuffer": 0.0034,
+      "vk-lighting": 0.0025,
+      "vk-postfx": 0.0043
+    }
+  },
+  "j713": {
+    "window": {
+      "warmup_ms": 300,
+      "runs": 3,
+      "run_ms": 300
+    },
+    "settings": {
+      "rt-frame-query": [
+        "rt.frame",
+        1,
+        "kind=dynamic"
+      ],
+      "rt-frame-pipeline": [
+        "rt.frame",
+        1,
+        "kind=pipeline"
+      ],
+      "rt-cull": [
+        "rt.rayflags",
+        1,
+        "kind=opaque_cull_back"
+      ],
+      "rt-first-hit": [
+        "rt.rayflags",
+        1,
+        "kind=opaque_first_cull_back"
+      ],
+      "rt-rays": [
+        "rt.rays",
+        1,
+        "kind=incoherent"
+      ],
+      "vk-postfx": [
+        "render.postfx",
+        1,
+        "res=1080p",
+        "msaa=4"
+      ],
+      "vk-gbuffer": [
+        "render.gbuf_opaque",
+        2,
+        "res=t2",
+        "passes=6",
+        "draws=240"
+      ],
+      "vk-draws": [
+        "render.dx11_draws",
+        4,
+        "draws=4800"
+      ],
+      "vk-bindless": [
+        "render.bindless_ubo",
+        1,
+        "mode=ubo_vec4",
+        "draws=2048"
+      ],
+      "vk-lighting": [
+        "compute.tiled_lighting",
+        1,
+        "res=t2",
+        "steps=16",
+        "mode=direct"
+      ],
+      "vk-fp16": [
+        "compute.fp16",
+        1,
+        "mode=gemv"
+      ],
+      "gl-postfx": [
+        "render.postfx",
+        2,
+        "res=1080p",
+        "msaa=1"
+      ],
+      "gl-draws": [
+        "render.draws",
+        4,
+        "mode=direct",
+        "draws=4096"
+      ],
+      "gl-compute": [
+        "compute.image",
+        4,
+        "res=1080p"
+      ]
+    },
+    "noise": {
+      "gl-compute": 0.0082,
+      "gl-draws": 0.013,
+      "gl-postfx": 0.0084,
+      "rt-cull": 0.0012,
+      "rt-first-hit": 0.0013,
+      "rt-frame-pipeline": 0.0005,
+      "rt-frame-query": 0.001,
+      "rt-rays": 0.008,
+      "vk-bindless": 0.0331,
+      "vk-draws": 0.0811,
+      "vk-fp16": 0.0074,
+      "vk-gbuffer": 0.0054,
+      "vk-lighting": 0.0066,
+      "vk-postfx": 0.0063
     }
   }
 }
