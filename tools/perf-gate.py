@@ -17,7 +17,7 @@ _spec = importlib.util.spec_from_file_location("batch_gate", Path(__file__).with
 batch = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(batch)
 
-# (id, executor, test, depth, params). Every case reports us_per_submit.
+# (id, executor, test, depth, params). Every case reports one of METRICS.
 CASES = [
     ("rt-frame-query", "rt-vk", "rt.frame", 1, ["kind=dynamic"]),
     ("rt-frame-pipeline", "rt-vk", "rt.frame", 1, ["kind=pipeline"]),
@@ -30,10 +30,14 @@ CASES = [
     ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=2048"]),
     ("vk-lighting", "vk", "compute.tiled_lighting", 1, ["res=t2", "steps=16", "mode=direct"]),
     ("vk-fp16", "vk", "compute.fp16", 1, ["mode=gemv"]),
+    ("vk-short-compute", "vk", "compute.light", 16, []),
+    ("vk-short-render", "vk", "render.light", 16, ["kind=tri"]),
+    ("vk-queue-sync", "vk", "sync.signal", 2, ["kind=queue", "sema=binary"]),
     ("gl-postfx", "gl", "render.postfx", 2, ["res=1080p", "msaa=1"]),
     ("gl-draws", "gl", "render.draws", 4, ["mode=direct", "draws=4096"]),
     ("gl-compute", "gl", "compute.image", 4, ["res=1080p"]),
 ]
+METRICS = ("us_per_submit", "us_per_hop")  # A hop is one submission that waits for the other queue's semaphore.
 ORDERS = ("ABBA", "BAAB")
 WINDOW = dict(warmup_ms=300, runs=3, run_ms=300)
 FLOOR = 0.03       # Changes below this never fail.
@@ -96,7 +100,7 @@ def measure(case, arm, exe, env, out, window=WINDOW):
     if result.returncode or record.get("status") != "ok" or record.get("check", {}).get("valid") is False:
         raise batch.arm_error(arm, f"{arm} {name}: {record.get('error') or record.get('status')} "
                                    f"(exit {result.returncode})")
-    metric = record["metrics"]["us_per_submit"]
+    metric = next(record["metrics"][m] for m in METRICS if m in record["metrics"])
     if (record["test"] != test or record["depth"] != depth or metric["unit"] != "us" or
             metric["n"] != window["runs"] or any(record[k] != v for k, v in window.items()) or
             not math.isfinite(metric["median"]) or metric["median"] <= 0):
@@ -219,8 +223,21 @@ class Run:
         except (batch.Regression, batch.Flag) as exc:
             if type(exc) is not type(first):
                 raise Flaky(f"{first}, then {exc}") from exc
+            self.still_works(case, exc)
             raise
         raise Flaky(str(first)) from first
+
+    def still_works(self, case, failure):
+        """A GPU that stopped for good fails every build. Only a base that still runs proves that the candidate is at fault."""
+        try:
+            self.once(case, "A")
+        except batch.BudgetExpired:
+            raise
+        except Skip:
+            pass
+        except (batch.Regression, batch.Flag) as exc:
+            raise batch.Flag(f"{failure}, but the base fails right after it too ({exc}): "
+                             "restart this Mac and measure again") from failure
 
     def base_skips(self, case):
         try:
@@ -253,7 +270,9 @@ def gate(args, summary):
     noise = {}
     known = json.loads(args.noise.read_text()).get(args.board) if args.noise else None
     if known:
-        if (known["window"], known["settings"]) != (run.window, settings()):
+        # A case that is newer than the file has no calibrated noise yet and is judged by its own spread.
+        today = {name: s for name, s in settings().items() if name in known["settings"]}
+        if (known["window"], known["settings"]) != (run.window, today):
             raise batch.Flag(f"the noise file was measured with another warm-up or other cases, calibrate {args.board} again")
         noise = known["noise"]
     # A case known to be this noisy on this Mac is judged when it can be, and doesn't spoil the run when it can't.

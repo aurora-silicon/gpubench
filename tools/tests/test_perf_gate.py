@@ -193,6 +193,22 @@ def test_broken_and_missing_cases(monkeypatch, tmp_path):
     assert (verdict, cases["rt-rays"]["verdict"]) == ("PASS", "SKIP")
 
 
+@pytest.mark.parametrize("first", ["A", "B"])
+def test_a_gpu_that_stopped_is_not_the_candidates_fault(first, monkeypatch, tmp_path):
+    # From a J316s: the GPU stopped in one process, and every process after it found no device.
+    dead = []
+
+    def stops(case, arm, n):
+        if dead or (case, arm, n) == ("vk-draws", first, 2):
+            dead.append(arm)
+            raise gate.batch.arm_error(arm, f"{arm} {case}: exit 2")
+        return 100
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, stops)
+    assert dead[0] == first
+    assert (verdict, cases["vk-draws"]["verdict"]) == ("INCONCLUSIVE", "NO DATA")
+    assert ("restart this Mac" in cases["vk-draws"]["reason"]) == (first == "B")
+
+
 @pytest.mark.parametrize(("arm", "error", "verdicts"), [
     ("A", gate.batch.Flag, ("INCONCLUSIVE", "UNREPEATED")),
     ("B", gate.batch.Regression, ("FAIL", "BROKEN"))])
@@ -352,6 +368,28 @@ def test_calibrate(tmp_path):
         gate.calibrate([write("old.json", "a", [0.01] * 4, settings={})])
 
 
+def test_noise_file_may_miss_new_cases_only(monkeypatch, tmp_path):
+    path = noise_file(tmp_path, {"rt-rays": 0.07})
+    noise = json.loads(path.read_text())
+    settings = noise["j700"]["settings"]
+    changed = settings.pop("vk-queue-sync")
+    path.write_text(json.dumps(noise))
+    assert run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=path)[0] == "PASS"
+    for name in ("vk-queue-sync", "removed-case"):
+        path.write_text(json.dumps(dict(j700=dict(noise["j700"], settings={**settings, name: [*changed, "x=1"]}))))
+        with pytest.raises(gate.batch.Flag, match="calibrate j700 again"):
+            run_gate(monkeypatch, tmp_path, lambda case, arm, n: 100, noise=path)
+
+
+def test_measure_reads_the_time_per_hop(tmp_path, monkeypatch):
+    case = next(c for c in gate.CASES if c[0] == "vk-queue-sync")
+    record = dict(test=case[2], depth=case[3], status="ok", check=dict(valid=True), **gate.WINDOW,
+                  metrics=dict(us_per_hop=dict(unit="us", median=90.0, n=gate.WINDOW["runs"])))
+    monkeypatch.setattr(gate.batch, "execute",
+                        lambda *a, **k: subprocess.CompletedProcess([], 0, json.dumps(record)))
+    assert gate.measure(case, "B", "exe", dict(os.environ), tmp_path) == 90.0
+
+
 def test_measure_reads_the_record(tmp_path, monkeypatch):
     case = next(c for c in gate.CASES if c[0] == "rt-frame-query")
     record = dict(test=case[2], depth=case[3], status="ok", check=dict(valid=True), **gate.WINDOW,
@@ -381,10 +419,10 @@ def test_table_has_every_case():
 
 
 def test_shipped_noise_file_matches_todays_cases():
-    """A noise file measured with other cases makes every run refuse to start; recalibrate after changing CASES."""
+    """A changed or removed case makes every run refuse to start; recalibrate then. New cases may be missing."""
     noise = json.loads((Path(__file__).parents[1] / "perf-gate-noise.json").read_text())
     names = {c[0] for c in gate.CASES}
     for board, entry in noise.items():
-        assert entry["settings"] == gate.settings(), board
+        assert entry["settings"].items() <= gate.settings().items(), board
         assert set(entry["noise"]) <= names, board
         assert entry["window"]["runs"] == gate.WINDOW["runs"] and entry["window"]["run_ms"] == gate.WINDOW["run_ms"], board
