@@ -3,7 +3,15 @@ name: Metal executor
 on:
   push:
     branches: [main]
+  # Pull requests: only when something this job builds or runs has changed.
+  # Every push to main still runs it.
   pull_request:
+    paths:
+      - .github/workflows/metal.yml
+      - tools/build-macos.sh
+      - tools/ci/**
+      - suite/**
+      - rt/**
 concurrency:
   group: metal-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
