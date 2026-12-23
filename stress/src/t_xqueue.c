@@ -3,7 +3,9 @@
 #include "st.h"
 #include "st_client.h"
 
+#include <sched.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/select.h>
 #include <string.h>
@@ -175,8 +177,42 @@ struct xpc {
    float color[4];
 };
 
-int
-t_xq_chain(struct st_run *r)
+/* The slowest cores: some faults only show when the CPU prepares the next link slowly. False when all are equally
+ * fast or the kernel does not say. */
+static bool
+slow_cores(const cpu_set_t *allowed, cpu_set_t *slow)
+{
+   long lo = 0, hi = 0;
+   CPU_ZERO(slow);
+   for (int c = 0; c < CPU_SETSIZE; c++) {
+      if (!CPU_ISSET(c, allowed))
+         continue;
+      char path[96];
+      snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+      FILE *f = fopen(path, "r");
+      long khz = 0;
+      if (!f)
+         return false;
+      if (fscanf(f, "%ld", &khz) != 1)
+         khz = 0;
+      fclose(f);
+      if (khz <= 0)
+         return false;
+      if (!lo || khz < lo) {
+         lo = khz;
+         CPU_ZERO(slow);
+      }
+      if (khz == lo)
+         CPU_SET(c, slow);
+      if (khz > hi)
+         hi = khz;
+   }
+   return lo && lo < hi;
+}
+
+/* Chains until end_ns of the test's time, on a device of its own, so that the driver's threads run on the same cores. */
+static int
+xq_chain_until(struct st_run *r, uint64_t end_ns, const char *cores)
 {
    struct st_caps caps;
    if (st_probe(r->o->device, &caps) != VK_SUCCESS)
@@ -213,8 +249,8 @@ t_xq_chain(struct st_run *r)
       return st_fail(r, "timeline: %s", st_vkr(vr));
    uint32_t *v = data.map;
    uint32_t *model = malloc(XC_N * 4);
-   uint64_t value = 0, links = 0, renders = 0;
-   while (st_time_left(r) && !r->errors) {
+   uint64_t value = 0, links = 0, renders = 0, chains = 0, wrong = 0;
+   while (st_elapsed(r) < end_ns) {
       int nlinks = (int)st_rand_range(r, 2, XC_MAX_LINKS);
       int qr = (int)st_rand_range(r, 0, nq - 1), qc = (qr + 1 + (int)st_rand_range(r, 0, nq - 2)) % nq;
       uint32_t seed = st_rand(r);
@@ -276,19 +312,42 @@ t_xq_chain(struct st_run *r)
                         (unsigned long long)value, st_vkr(wr));
       for (uint32_t i = 0; i < XC_N; i++)
          if (v[i] != model[i]) {
-            st_fail(r, "chain of %d links (render queue %d, compute queue %d): element %u = %08x, expected %08x",
-                    nlinks, qr, qc, i, v[i], model[i]);
+            wrong++;
+            st_fail(r, "%s, chain %llu of %d links (render queue %d, compute queue %d): element %u = %08x, expected %08x",
+                    cores, (unsigned long long)chains, nlinks, qr, qc, i, v[i], model[i]);
             break;
          }
       r->checks += XC_N;
       r->iterations++;
+      chains++;
    }
-   st_metric(r, "links", (double)links);
-   st_metric(r, "render_links", (double)renders);
+   st_metric_add(r, "links", (double)links);
+   st_metric_add(r, "render_links", (double)renders);
+   char n[40];
+   snprintf(n, sizeof(n), "chains_%s", cores);
+   st_metric(r, n, (double)chains);
+   snprintf(n, sizeof(n), "wrong_chains_%s", cores);
+   st_metric(r, n, (double)wrong);
    free(model);
-   if (!r->errors)
-      st_dev_destroy(&d);
+   st_dev_destroy(&d);
    return st_verdict(r);
+}
+
+int
+t_xq_chain(struct st_run *r)
+{
+   cpu_set_t all, slow;
+   bool split = sched_getaffinity(0, sizeof(all), &all) == 0 && slow_cores(&all, &slow);
+   if (!split)
+      return xq_chain_until(r, r->budget_ns, "all_cores");
+   int res = xq_chain_until(r, r->budget_ns / 2, "all_cores");
+   if (r->skipped || (res == ST_FAIL && st_elapsed(r) < r->budget_ns / 2)) /* no two queues, or the device is gone */
+      return res;
+   if (sched_setaffinity(0, sizeof(slow), &slow))
+      return st_fail(r, "cannot move to the slow cores");
+   res = xq_chain_until(r, r->budget_ns, "slow_cores");
+   sched_setaffinity(0, sizeof(all), &all);
+   return res;
 }
 
 /* ======================= xq.exit ======================= */
