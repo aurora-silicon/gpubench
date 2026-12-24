@@ -1,13 +1,13 @@
 # Mesa performance gate
 
-`perf-gate.py` tells whether a Mesa change makes a Mac slower. It runs 17 short cases with two staged Mesa builds, the PR's merge base and its head, on the same boot, and compares the time per submission.
+`perf-gate.py` tells whether a Mesa change makes a Mac slower. It runs 21 short cases with two staged Mesa builds, the PR's merge base and its head, on the same boot, and compares the time per submission.
 
 ```sh
 python3 tools/perf-gate.py run --base "$BASE_SHA" base.json --candidate "$HEAD_SHA" head.json \
   --bin build/bin --board j700 --noise tools/perf-gate-noise.json --out run1
 ```
 
-`base.json` and `head.json` hold the environment of each staged build, as described in [fleet-gate.md](fleet-gate.md#kit-and-staging). A run takes about 5 minutes, or 10 with `--warmup-ms 1500`. A slowdown adds a repeat of the cases concerned.
+`base.json` and `head.json` hold the environment of each staged build, as described in [fleet-gate.md](fleet-gate.md#kit-and-staging). A run takes about 6 minutes, or 12 with `--warmup-ms 1500`. A slowdown adds a repeat of the cases concerned.
 
 | exit | verdict | meaning |
 |--:|---|---|
@@ -19,7 +19,7 @@ python3 tools/perf-gate.py run --base "$BASE_SHA" base.json --candidate "$HEAD_S
 
 ## Cases
 
-Ray tracing (five cases), Vulkan render and compute (nine) and OpenGL (three), listed at the top of `perf-gate.py`. `vk-draws` and `gl-draws` keep several submissions in flight and are limited by the driver's CPU work; the rest are limited by the GPU. `vk-short-compute` and `vk-short-render` queue 16 tiny jobs, so they show the cost of starting and finishing a job. `vk-queue-sync` passes tiny jobs back and forth between two queues, and each one waits for the other queue's semaphore; it needs a driver with two queues. A case the base does not support is left out. A case that only the head skips counts as broken.
+Ray tracing (six cases), Vulkan render and compute (twelve) and OpenGL (three), listed at the top of `perf-gate.py`. `vk-draws` and `gl-draws` keep several submissions in flight and are limited by the driver's CPU work; the rest are limited by the GPU. `vk-short-compute` and `vk-short-render` queue 16 tiny jobs, so they show the cost of starting and finishing a job. `vk-queue-sync` passes tiny jobs back and forth between two queues, and each one waits for the other queue's semaphore; it needs a driver with two queues. `vk-shadow`, `vk-material`, `vk-material-off` and `rt-frame-materials` are there for the shader compiler: position matrices, a large fragment shader with its features on and off, and several hit shaders. A case the base does not support is left out. A case that only the head skips counts as broken.
 
 ## How it decides
 
