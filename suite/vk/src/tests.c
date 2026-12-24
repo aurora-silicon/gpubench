@@ -1935,6 +1935,7 @@ const struct gb_test gb_tests[] = {
    /* AAA native-resolution draw/timestamp/tiny-pass benchmarks */
    {"render.ts_query_passes", gb_run_render_ts_query_passes},
    {"render.dx11_draws", gb_run_render_dx11_draws},
+   {"render.material", gb_run_render_material},
    {"render.tiny_passes", gb_run_render_tiny_passes},
    /* Cyberpunk 2077 representative GPU benchmarks */
    {"compute.volumetric_fog", gb_run_compute_volumetric_fog},

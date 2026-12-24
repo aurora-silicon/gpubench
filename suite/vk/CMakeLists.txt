@@ -13,7 +13,7 @@ target_link_libraries(gb_vk PUBLIC gb_common ${GB_VULKAN_LIB})
 # SPIR-V for the suite's shaders, embedded into the executor.
 set(GB_SHADER_DIR ${CMAKE_SOURCE_DIR}/suite/shaders)
 set(GB_SHADERS
-  light.comp alu.comp bw.comp fs.vert color.frag texture.frag geom.vert tvb.vert
+  light.comp alu.comp bw.comp fs.vert color.frag texture.frag material.frag geom.vert tvb.vert
   uber_div.comp uber_uni.comp uber_ilp.comp uber_sram.comp
   conv2d_h.comp conv2d_v.comp stereo.comp
   edge_sobel.comp edge_nms.comp edge_harris_resp.comp edge_harris_nms.comp
@@ -51,6 +51,9 @@ foreach(s IN LISTS GB_SHADERS)
     set(env vulkan1.1)
     list(APPEND deps ${GB_SHADER_DIR}/tile_reduce.glsl)
   endif()
+  if(s STREQUAL "material.frag")
+    list(APPEND deps ${GB_SHADER_DIR}/material_body.glsl)
+  endif()
   if(s MATCHES "^small_dispatch")
     list(APPEND deps ${GB_SHADER_DIR}/small_dispatch.glsl)
   endif()
@@ -65,7 +68,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders.c
           -P ${GB_SHADER_DIR}/embed.cmake
   DEPENDS ${spv_files} ${GB_SHADER_DIR}/embed.cmake VERBATIM)
 
-add_executable(gpubench-vk src/main.c src/tests.c src/tests_wave1.c src/tests_wave2.c src/tests_wave3.c src/tests_rebind.c src/tests_gtav.c src/tests_cp2077.c src/gb_wave1_ref.c src/gb_wave2_ref.c src/gb_wave3_ref.c src/gb_games_ref.c src/tests_aaa_native.c src/tests_aaa.c ${CMAKE_CURRENT_BINARY_DIR}/shaders.c)
+add_executable(gpubench-vk src/main.c src/tests.c src/tests_wave1.c src/tests_wave2.c src/tests_wave3.c src/tests_rebind.c src/tests_gtav.c src/tests_cp2077.c src/gb_wave1_ref.c src/gb_wave2_ref.c src/gb_wave3_ref.c src/gb_games_ref.c src/tests_aaa_native.c src/tests_aaa.c src/tests_material.c ${CMAKE_CURRENT_BINARY_DIR}/shaders.c)
 target_include_directories(gpubench-vk PRIVATE src)
 target_compile_options(gpubench-vk PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_compile_definitions(gpubench-vk PRIVATE GB_SUITE_SHA="${GB_SUITE_SHA}")
