@@ -690,15 +690,15 @@ gb_shader(struct gb_vk *vk, const uint32_t *code, size_t bytes)
 }
 
 static void
-make_layout(struct gb_vk *vk, int nbuf, VkShaderStageFlags push_stages, uint32_t push_size, bool texture, struct gb_pipe *p)
+make_layout(struct gb_vk *vk, int nbuf, VkShaderStageFlags push_stages, uint32_t push_size, VkDescriptorType desc, struct gb_pipe *p)
 {
    VkDescriptorSetLayoutBinding binds[8];
    for (int i = 0; i < nbuf; i++)
       binds[i] = (VkDescriptorSetLayoutBinding){
          .binding = i,
-         .descriptorType = texture ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+         .descriptorType = desc,
          .descriptorCount = 1,
-         .stageFlags = texture ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_COMPUTE_BIT,
+         .stageFlags = desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_FRAGMENT_BIT,
       };
    VkDescriptorSetLayoutCreateInfo dci = {
       .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -707,7 +707,7 @@ make_layout(struct gb_vk *vk, int nbuf, VkShaderStageFlags push_stages, uint32_t
    };
    if (nbuf) {
       GB_VK_CHECK(vkCreateDescriptorSetLayout(vk->dev, &dci, NULL, &p->dsl));
-      VkDescriptorPoolSize ps = {texture ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nbuf};
+      VkDescriptorPoolSize ps = {desc, nbuf};
       VkDescriptorPoolCreateInfo pci = {
          .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
          .maxSets = 1,
@@ -741,7 +741,7 @@ gb_compute_pipe(struct gb_vk *vk, const uint32_t *code, size_t bytes, int nbuf, 
                 struct gb_pipe *p)
 {
    memset(p, 0, sizeof(*p));
-   make_layout(vk, nbuf, VK_SHADER_STAGE_COMPUTE_BIT, push_size, false, p);
+   make_layout(vk, nbuf, VK_SHADER_STAGE_COMPUTE_BIT, push_size, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, p);
    VkShaderModule m = gb_shader(vk, code, bytes);
    VkComputePipelineCreateInfo ci = {
       .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -779,10 +779,10 @@ gb_pipe_set_buffers(struct gb_vk *vk, struct gb_pipe *p, struct gb_buf *const *b
 
 static void
 graphics_pipe(struct gb_vk *vk, const uint32_t *vs, size_t vs_bytes, const uint32_t *fs, size_t fs_bytes,
-                 VkFormat fmt, enum gb_blend blend, uint32_t push_size, bool texture, struct gb_pipe *p)
+                 VkFormat fmt, enum gb_blend blend, uint32_t push_size, int ndesc, VkDescriptorType desc, struct gb_pipe *p)
 {
    memset(p, 0, sizeof(*p));
-   make_layout(vk, texture ? 1 : 0, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, push_size, texture, p);
+   make_layout(vk, ndesc, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, push_size, desc, p);
    VkShaderModule mv = gb_shader(vk, vs, vs_bytes), mf = gb_shader(vk, fs, fs_bytes);
    VkPipelineShaderStageCreateInfo st[2] = {
       {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -867,14 +867,21 @@ void
 gb_graphics_pipe(struct gb_vk *vk, const uint32_t *vs, size_t vs_bytes, const uint32_t *fs, size_t fs_bytes,
                  VkFormat fmt, enum gb_blend blend, uint32_t push_size, struct gb_pipe *p)
 {
-   graphics_pipe(vk, vs, vs_bytes, fs, fs_bytes, fmt, blend, push_size, false, p);
+   graphics_pipe(vk, vs, vs_bytes, fs, fs_bytes, fmt, blend, push_size, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p);
 }
 
 void
 gb_texture_pipe(struct gb_vk *vk, const uint32_t *vs, size_t vs_bytes, const uint32_t *fs, size_t fs_bytes,
                 VkFormat fmt, struct gb_pipe *p)
 {
-   graphics_pipe(vk, vs, vs_bytes, fs, fs_bytes, fmt, GB_BLEND_ALPHA, 16, true, p);
+   graphics_pipe(vk, vs, vs_bytes, fs, fs_bytes, fmt, GB_BLEND_ALPHA, 16, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p);
+}
+
+void
+gb_uniform_pipe(struct gb_vk *vk, const uint32_t *vs, size_t vs_bytes, const uint32_t *fs, size_t fs_bytes,
+                VkFormat fmt, uint32_t push_size, struct gb_pipe *p)
+{
+   graphics_pipe(vk, vs, vs_bytes, fs, fs_bytes, fmt, GB_BLEND_NONE, push_size, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, p);
 }
 
 void

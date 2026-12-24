@@ -56,6 +56,7 @@ int gb_run_compute_small_dispatches(const struct gb_opts *o);
 /* AAA native-resolution draw/timestamp/tiny-pass benchmarks (tests_aaa_native.c). */
 int gb_run_render_ts_query_passes(const struct gb_opts *o);
 int gb_run_render_dx11_draws(const struct gb_opts *o);
+int gb_run_render_material(const struct gb_opts *o);
 int gb_run_render_tiny_passes(const struct gb_opts *o);
 /* Cyberpunk 2077 representative GPU benchmarks (tests_cp2077.c). */
 int gb_run_compute_volumetric_fog(const struct gb_opts *o);
