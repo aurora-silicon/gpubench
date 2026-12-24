@@ -61,7 +61,7 @@ typedef struct micro {
       uint32_t width, height, camera_flags, bounce_flags, shadow_flags;
    } fpc;
    vk_buf non_opaque;  /* per instance */
-   rt_vtrace vtrace;   /* kind=pipeline */
+   rt_vtrace vtrace;   /* kind=pipeline and materials */
    VkPipeline check_pipe;
    uint32_t bad_pixels, bounce_hits;
    uint32_t nslots;
@@ -409,6 +409,27 @@ static VkResult record_frame(void *user, uint32_t slot, uint64_t k, VkCommandBuf
    return VK_SUCCESS;
 }
 
+/* kind=materials: a hit record per instance with what its closest-hit shader needs (frame_mat.rchit). */
+static VkResult materials_pipeline(micro *m)
+{
+   const rt_scene *sc = rt_vk_static_scene_desc(m->scene);
+   struct { VkDeviceAddress indices, verts; float albedo[4], params[4]; } *rec = calloc(sc->ninst, sizeof(*rec));
+   if (!rec) return VK_ERROR_OUT_OF_HOST_MEMORY;
+   VkDeviceAddress verts, indices;
+   rt_vk_static_scene_geometry(m->scene, &verts, &indices);
+   for (uint32_t i = 0; i < sc->ninst; i++) {
+      const rt_mesh *me = &sc->meshes[sc->inst[i].mesh];
+      rec[i].indices = indices + (VkDeviceSize)me->first_index * 4;
+      rec[i].verts = verts + (VkDeviceSize)me->base_vertex * sizeof(rt_vertex);
+      memcpy(rec[i].albedo, sc->info[i].albedo, sizeof(rec[i].albedo));
+      memcpy(rec[i].params, sc->info[i].params, sizeof(rec[i].params));
+   }
+   rt_vtrace_records records = {8 /* MATERIALS in frame.glsl */, sc->ninst, sizeof(*rec), rec};
+   VkResult r = rt_vtrace_create(&m->vtrace, m->c, m->pl, rt_vtrace_materials, 0, &records);
+   free(rec);
+   return r;
+}
+
 static VkResult setup_frame(micro *m, uint32_t depth)
 {
    vk_ctx *c = m->c;
@@ -420,10 +441,11 @@ static VkResult setup_frame(micro *m, uint32_t depth)
    VKC(vk_buf_create(c, &m->non_opaque, (VkDeviceSize)sc->ninst * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1));
    for (uint32_t i = 0; i < sc->ninst; i++)
       ((uint32_t *)m->non_opaque.map)[i] = sc->meshes[sc->inst[i].mesh].alpha;
-   int pipeline = !strcmp(p->kind, "pipeline");
+   int materials = !strcmp(p->kind, "materials"), pipeline = materials || !strcmp(p->kind, "pipeline");
    VKC(rays_pipeline(m, depth, "frame.comp", !strcmp(p->kind, "dynamic"), sizeof(m->fpc),
-                     (VkDeviceSize)m->prims * 8, rt_vk_static_scene_tlas(m->scene)));
-   if (pipeline) VKC(rt_vtrace_create(&m->vtrace, c, m->pl, rt_vtrace_frame, 0));
+                     (VkDeviceSize)m->prims * (materials ? 16 : 8), rt_vk_static_scene_tlas(m->scene)));
+   if (materials) VKC(materials_pipeline(m));
+   else if (pipeline) VKC(rt_vtrace_create(&m->vtrace, c, m->pl, rt_vtrace_frame, 0, NULL));
    rt_scene_camera(sc, 0, (float)p->width / (float)p->height, m->fpc.eye, m->fpc.fwd,
                    m->fpc.right, m->fpc.up);
    m->fpc.eye[3] = p->tmax;
@@ -451,7 +473,7 @@ static VkResult setup_frame(micro *m, uint32_t depth)
 static VkResult check_frame(micro *m)
 {
    vk_ctx *c = m->c;
-   VKC(compute_pipeline(m, "frame.comp", 2, &m->check_pipe));
+   VKC(compute_pipeline(m, "frame.comp", !strcmp(m->p->kind, "materials") ? 3 : 2, &m->check_pipe));
    vk_buf host;
    VkDeviceSize bytes = (VkDeviceSize)m->prims * 8;
    VKC(vk_buf_create(c, &host, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1));
@@ -760,8 +782,9 @@ static int run_test(vk_ctx *c, const rt_params *p, const rt_run *r, int test)
       return 0;
    }
    if (test == RT_TEST_FRAME) {
-      if (strcmp(p->kind, "const") && strcmp(p->kind, "dynamic") && strcmp(p->kind, "pipeline")) {
-         rt_result_fail_depths(test, p, r, "kind must be const, dynamic or pipeline");
+      if (strcmp(p->kind, "const") && strcmp(p->kind, "dynamic") && strcmp(p->kind, "pipeline") &&
+          strcmp(p->kind, "materials")) {
+         rt_result_fail_depths(test, p, r, "kind must be const, dynamic, pipeline or materials");
          return 0;
       }
       if (!p->width || !p->height || p->width > 8192 || p->height > 8192) {

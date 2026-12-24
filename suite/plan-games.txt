@@ -24,6 +24,7 @@ games-rt    rt     rt.asupdate          --depths 1 --param count=64 --param plac
 games-rt-frame  rt  rt.frame         --depths 1 --param kind=const --warmup-ms 1500 --runs 7 --run-ms 500
 games-rt-frame  rt  rt.frame         --depths 1 --param kind=dynamic --warmup-ms 1500 --runs 7 --run-ms 500
 games-rt-frame  rt  rt.frame         --depths 1 --param kind=pipeline --warmup-ms 1500 --runs 7 --run-ms 500
+games-rt-frame  rt  rt.frame         --depths 1 --param kind=materials --warmup-ms 1500 --runs 7 --run-ms 500
 
 # GTA V Enhanced: ~300 small back-to-back skinning dispatches a frame (32-thread workgroups, 1..147 each).
 games-cs    suite  compute.small_dispatches  --depths 1 --param count=300 --param groups=21 --param pre=128 --warmup-ms 200 --run-ms 200

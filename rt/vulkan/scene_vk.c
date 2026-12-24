@@ -67,6 +67,7 @@ typedef struct scn {
    size_t chk_words;  /* check records after the four ray counters */
    rt_check *chk;     /* CPU reference, built after the first census */
    rt_params pcopy;   /* rt.rays: the static variant of the parameters */
+   int hit_records;   /* a hit record per instance instead of one for all (rt.frame kind=materials) */
    int nort;          /* RTB_NO_RT=1 debug: no AS, stub RT pass (devices without ray queries) */
 } scn;
 
@@ -79,7 +80,7 @@ static void tlas_instance(scn *s, uint32_t i, float t, VkAccelerationStructureIn
    memcpy(o->transform.matrix, xf->r, sizeof(xf->r));
    o->instanceCustomIndex = i;
    o->mask = 0xff;
-   o->instanceShaderBindingTableRecordOffset = 0;
+   o->instanceShaderBindingTableRecordOffset = s->hit_records ? i : 0;
    o->flags = 0;
    o->accelerationStructureReference = s->blas ? s->blas[s->sc.inst[i].mesh].addr : 0;
 }
@@ -1118,8 +1119,8 @@ int rt_vk_scene(vk_ctx *c, const rt_params *p, const rt_run *r)
    if (vr == VK_SUCCESS) vr = create_descriptors(s);
    uint64_t tp = rt_now_ns();
    if (vr == VK_SUCCESS) vr = create_pipelines(s);
-   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace, c, s->pl_rt, rt_vtrace_reflect, 0);
-   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace_chk, c, s->pl_rt, rt_vtrace_reflect, 1);
+   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace, c, s->pl_rt, rt_vtrace_reflect, 0, NULL);
+   if (vr == VK_SUCCESS && p->trace_mode == RT_TRACE_PIPELINE) vr = rt_vtrace_create(&s->vtrace_chk, c, s->pl_rt, rt_vtrace_reflect, 1, NULL);
    if (vr == VK_SUCCESS) fprintf(stderr, "pipelines created in %.1f ms\n", (rt_now_ns() - tp) / 1e6);
    if (vr != VK_SUCCESS) {
       char e[128];
@@ -1150,6 +1151,7 @@ scn *rt_vk_static_scene(vk_ctx *c, const rt_params *p)
    s->pcopy.moving = 0;
    s->pcopy.width = s->pcopy.height = 64;
    s->pcopy.trace_mode = RT_TRACE_QUERY;
+   s->hit_records = !strcmp(p->kind, "materials");
    s->p = &s->pcopy;
    s->ts_ok = c->props.limits.timestampComputeAndGraphics && c->props.limits.timestampPeriod > 0;
    s->ts_ns = c->props.limits.timestampPeriod;
@@ -1171,6 +1173,11 @@ scn *rt_vk_static_scene(vk_ctx *c, const rt_params *p)
 
 VkAccelerationStructureKHR rt_vk_static_scene_tlas(scn *s) { return s->tlas.as; }
 const rt_scene *rt_vk_static_scene_desc(scn *s) { return &s->sc; }
+void rt_vk_static_scene_geometry(scn *s, VkDeviceAddress *verts, VkDeviceAddress *indices)
+{
+   *verts = s->vbuf.addr;
+   *indices = s->ibuf.addr;
+}
 double rt_vk_static_scene_build_ms(scn *s) { return s->init_ms[1] + s->init_ms[2]; }
 void rt_vk_static_scene_free(scn *s)
 {

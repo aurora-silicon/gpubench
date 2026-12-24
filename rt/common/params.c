@@ -229,7 +229,7 @@ static void usage(const char *exe)
       "rt.asbuild: kind=blas|refit|tlas build=fasttrace|fastbuild tris=N compact=0|1\n"
       "rt.rays: kind=coherent|incoherent rays=N (+ scene geometry parameters)\n"
       "rt.trav: kind=miss|single|comb|grid|gap tris=N eps=E rays=N (synthetic geometry, common/trav.h)\n"
-      "rt.frame: kind=const|dynamic|pipeline res=WxH (+ scene geometry parameters): culled closest-hit rays and\n"
+      "rt.frame: kind=const|dynamic|pipeline|materials res=WxH (+ scene geometry parameters): culled closest-hit rays and\n"
       "  first-hit shadow rays with the flags constant or from push constants (shaders/frame.glsl)\n"
       "rt.asupdate: count=N place=packed|separate batch=0|1 op=refit|build (per-frame BLAS updates, or\n"
       "  new builds with a compacted-size query each, + TLAS rebuild, common/asupdate.h)\n"
