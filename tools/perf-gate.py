@@ -21,6 +21,7 @@ _spec.loader.exec_module(batch)
 CASES = [
     ("rt-frame-query", "rt-vk", "rt.frame", 1, ["kind=dynamic"]),
     ("rt-frame-pipeline", "rt-vk", "rt.frame", 1, ["kind=pipeline"]),
+    ("rt-frame-materials", "rt-vk", "rt.frame", 1, ["kind=materials"]),
     ("rt-cull", "rt-vk", "rt.rayflags", 1, ["kind=opaque_cull_back"]),
     ("rt-first-hit", "rt-vk", "rt.rayflags", 1, ["kind=opaque_first_cull_back"]),
     ("rt-rays", "rt-vk", "rt.rays", 1, ["kind=incoherent"]),
@@ -29,6 +30,9 @@ CASES = [
     ("vk-draws", "vk", "render.dx11_draws", 4, ["draws=4800"]),
     ("vk-bindless", "vk", "render.bindless_ubo", 1, ["mode=ubo_vec4", "draws=2048"]),
     ("vk-lighting", "vk", "compute.tiled_lighting", 1, ["res=t2", "steps=16", "mode=direct"]),
+    ("vk-shadow", "vk", "render.shadow", 2, ["pos=matrix", "inst=16384", "res=2048"]),
+    ("vk-material", "vk", "render.material", 2, ["features=on"]),
+    ("vk-material-off", "vk", "render.material", 2, ["features=off"]),
     ("vk-fp16", "vk", "compute.fp16", 1, ["mode=gemv"]),
     ("vk-short-compute", "vk", "compute.light", 16, []),
     ("vk-short-render", "vk", "render.light", 16, ["kind=tri"]),
