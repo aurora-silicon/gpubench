@@ -181,8 +181,13 @@ emit_skip_depths(const struct gb_opts *o, const int *defd, int ndef, const char 
 
 /* ======================= 1. render.shadow ======================= */
 
+struct shadow_pc {
+   uint32_t cascade, res, pad[2];
+   float world[3][4], view_proj[4][4];  /* pos=matrix only */
+};
+
 struct shadow_state {
-   bool alpha_test;
+   bool alpha_test, matrix;
    uint32_t res, inst;
    VkFormat depth_fmt;
    VkImage depth_img;
@@ -217,6 +222,12 @@ shadow_setup(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t n)
       snprintf(err, n, "fmt must be d32f or d16");
       return NULL;
    }
+   const char *pos = gb_param(o, "pos", "direct");
+   bool matrix = !strcmp(pos, "matrix");
+   if (!matrix && strcmp(pos, "direct")) {
+      snprintf(err, n, "pos must be direct or matrix");
+      return NULL;
+   }
    long res = gb_param_int(o, "res", 2048);
    long inst = gb_param_int(o, "inst", GB_SHADOW_DEFAULT_INST);
    if (res < 256 || res > 4096 || inst < 1024 || inst > 16384) {
@@ -226,6 +237,7 @@ shadow_setup(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t n)
 
    struct shadow_state *st = calloc(1, sizeof(*st));
    st->alpha_test = alpha_test;
+   st->matrix = matrix;
    st->res = (uint32_t)res;
    st->inst = (uint32_t)inst;
    st->depth_fmt = dfmt;
@@ -294,14 +306,15 @@ shadow_setup(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t n)
                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
    gb_oneshot_end(vk, cb);
 
-   VkPushConstantRange dpr = {VK_SHADER_STAGE_VERTEX_BIT, 0, 8};
+   VkPushConstantRange dpr = {VK_SHADER_STAGE_VERTEX_BIT, 0, matrix ? sizeof(struct shadow_pc) : 8};
    VkPipelineLayoutCreateInfo dlci = {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
       .pushConstantRangeCount = 1, .pPushConstantRanges = &dpr,
    };
    GB_VK_CHECK(vkCreatePipelineLayout(vk->dev, &dlci, NULL, &st->depth_layout));
    st->depth_pipe = make_gfx_pipe_w2(
-      vk, GB_SPV(shadow_depth_vert),
+      vk, matrix ? shadow_depth_inv_vert : shadow_depth_vert,
+      matrix ? shadow_depth_inv_vert_size : shadow_depth_vert_size,
       alpha_test ? shadow_alpha_frag : NULL, alpha_test ? shadow_alpha_frag_size : 0,
       st->depth_layout, 0, NULL, dfmt, VK_SAMPLE_COUNT_1_BIT, true, false);
 
@@ -400,8 +413,13 @@ shadow_record(void *p, VkCommandBuffer cb, uint64_t k)
       vkCmdSetViewport(cb, 0, 1, &svp);
       vkCmdSetScissor(cb, 0, 1, &ssc);
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, st->depth_pipe);
-      uint32_t pc[2] = {c, st->res};
-      vkCmdPushConstants(cb, st->depth_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, pc);
+      /* clip = uv * 2 - 1, z: the world matrix gives uv * 2 + 1 and z * 0.5 + 4, the camera undoes the rest. */
+      struct shadow_pc pc = {
+         .cascade = c, .res = st->res,
+         .world = {{2, 0, 0, 1}, {0, 2, 0, 1}, {0, 0, 0.5f, 4}},
+         .view_proj = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 2, 0}, {-2, -2, -8, 1}},
+      };
+      vkCmdPushConstants(cb, st->depth_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, st->matrix ? sizeof(pc) : 8, &pc);
       vkCmdDraw(cb, 6, st->inst, 0, 0);
       vkCmdEndRendering(cb);
    }
@@ -443,7 +461,7 @@ shadow_check(struct gb_vk *vk, void *p, struct gb_check *chk)
    free(got);
 }
 
-static const char *const shadow_params[] = {"mode", "fmt", "res", "inst", NULL};
+static const char *const shadow_params[] = {"mode", "fmt", "res", "inst", "pos", NULL};
 static const struct gb_stream_test t_render_shadow = {
    .name = "render.shadow", .known_params = shadow_params,
    .default_depths = {1, 2}, .ndefault = 2,

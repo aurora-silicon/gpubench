@@ -24,7 +24,7 @@ set(GB_SHADERS
   pso_comp.comp pso_uber.comp pso_gfx.vert pso_gfx.frag
   compress_mrt4.frag compress_write1.frag compress_sample4.frag
   compress_sample1.frag compress_array.frag compress_store.comp
-  shadow_depth.vert shadow_alpha.frag shadow_pcf.frag
+  shadow_depth.vert shadow_depth_inv.vert shadow_alpha.frag shadow_pcf.frag
   cull_mdi.comp cull_mdi.vert cull_mdi.frag
   bubo.vert bubo.frag
   fp16_gemv.comp fp16_alumix.comp

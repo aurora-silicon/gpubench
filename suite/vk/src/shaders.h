@@ -43,6 +43,7 @@ GB_SHADER(compress_array_frag)
 GB_SHADER(compress_store_comp)
 /* Wave-2 shaders */
 GB_SHADER(shadow_depth_vert)
+GB_SHADER(shadow_depth_inv_vert)
 GB_SHADER(shadow_alpha_frag)
 GB_SHADER(shadow_pcf_frag)
 GB_SHADER(cull_mdi_comp)
