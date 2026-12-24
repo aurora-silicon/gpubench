@@ -13,6 +13,9 @@ layout(push_constant) uniform PC {
    uint width, height, camera_flags, bounce_flags, shadow_flags;
 } pc;
 
+// kind=materials: closest-hit shaders; the TLAS's instance i uses number i % MATERIALS (micro_vk.c).
+const uint MATERIALS = 8u;
+
 const vec3 SUN = vec3(0.48, 0.8, 0.36);
 
 vec3 camera_dir(uvec2 px)

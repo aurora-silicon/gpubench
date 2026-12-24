@@ -20,14 +20,14 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Ray-traced frame on the CPU driver
         run: |
-          for kind in const dynamic pipeline; do
+          for kind in const dynamic pipeline materials; do
             build/bin/gpubench-rt-vk --test rt.frame --param kind=$kind --param res=320x200 \
               --warmup-ms 10 --runs 1 --run-ms 50 | tee -a build/rtframe.jsonl
           done
           python3 - <<'PY'
           import json
           rows = [json.loads(l) for l in open("build/rtframe.jsonl")]
-          assert len(rows) == 3, rows
+          assert len(rows) == 4, rows
           for r in rows:
               assert r["status"] == "ok" and r["check"]["valid"], r
           PY

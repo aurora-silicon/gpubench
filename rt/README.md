@@ -104,9 +104,13 @@ the exact numbers.)
   `kind=dynamic`: the same, but the cull and early-exit bits come from push constants, as in a shared
   trace function. `kind=pipeline`: a ray-tracing pipeline with every flag from push constants, an alpha
   test in the any-hit shader for the camera and shadow rays, and bounce rays that cull non-opaque geometry.
+  `kind=materials`: the same rays with eight closest-hit shaders and a hit record per instance. Each
+  shader reads its record, the triangle's indices and its three vertices, then shades in its own way,
+  so rays of one subgroup run different shaders. It shows what a driver makes of code that hit shaders share.
   Metrics: `us_per_submit` (primary), `mpix_s`, `gpu_us`. After the run the rays of one frame are
   traced again with the culls, alpha test and commits in a shader; the row fails if more than
-  0.01% of the pixels differ.
+  0.01% of the pixels differ. For `kind=materials` a pixel also differs if a hit ran the wrong
+  closest-hit shader or if the vertices it read don't give the hit point.
 - `rt.trav`: the same dispatch against synthetic geometry that isolates one traversal step
   (`common/trav.h`): `kind=miss` (rays miss the root box), `single` (one large triangle every ray
   hits), `comb` (`tris` stacked triangles that every ray enters but misses), `grid` (`tris` small

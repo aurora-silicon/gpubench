@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#version 460
+// rt.frame kind=materials: the rays of kind=pipeline, but every hit runs one of MATERIALS closest-hit
+// shaders. Their shading results follow the hit distances in the result buffer.
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "frame.glsl"
+
+layout(location = 0) rayPayloadEXT vec2 hit;   // x: distance (0: miss), y: frame_mat.rchit's result
+
+vec2 trace_closest(vec3 o, vec3 d, uint flags)
+{
+   traceRayEXT(tlas, flags, 0xFFu, 0u, 0u, 0u, o, 0.0, d, pc.eye.w, 0);
+   return hit;
+}
+
+bool trace_shadow(vec3 o, vec3 d)
+{
+   hit = vec2(1.0);   // stays 1 on a hit: these rays skip the closest-hit shader
+   traceRayEXT(tlas, pc.shadow_flags, 0xFFu, 0u, 0u, 0u, o, 0.0, d, pc.eye.w, 0);
+   return hit.x > 0.0;
+}
+
+void main()
+{
+   uvec2 px = gl_LaunchIDEXT.xy;
+   uint id = px.y * pc.width + px.x;
+   vec3 o = pc.eye.xyz, d = camera_dir(px);
+   vec2 first = trace_closest(o, d, pc.camera_flags), second = vec2(0.0);
+   if (first.x > 0.0) {
+      o = hit_point(o, d, first.x);
+      vec3 b = bounce_dir(id, d);
+      second = trace_closest(o, b, pc.bounce_flags);
+      if (second.x > 0.0 && trace_shadow(hit_point(o, b, second.x), SUN)) second.x = -second.x;
+   }
+   result[id] = vec2(first.x, second.x);
+   result[pc.width * pc.height + id] = vec2(first.y, second.y);
+}

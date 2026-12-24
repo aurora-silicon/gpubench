@@ -24,6 +24,7 @@ set(RT_GEN ${CMAKE_CURRENT_BINARY_DIR}/rtgen)
 file(MAKE_DIRECTORY ${RT_GEN})
 set(RT_SHADERS deform.comp gbuffer.vert gbuffer.frag rtreflect.comp composite.comp rays.comp trav.comp
     rayflags.comp rayflags_anyhit.comp frame.comp frame.rgen frame.rchit frame.rahit frame.rmiss
+    frame_mat.rgen frame_mat.rchit frame_mat.rmiss
     rtpipe.rgen rtpipe.rchit rtpipe.rahit rtpipe.rmiss rtpipe_shadow.rmiss rtstub.comp)
 file(GLOB RT_SHADER_INCLUDES ${RT_SHADER_DIR}/*.glsl)
 set(RT_SPV "")
