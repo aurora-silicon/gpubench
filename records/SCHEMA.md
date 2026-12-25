@@ -28,16 +28,24 @@ records/<device>/<os>/<date>-<id>/
 | `os_build` | string | macOS build (`sw_vers -buildVersion`), `null` on Linux |
 | `kernel` | string | `uname -r` (Linux), `uname -v` (macOS) |
 | `kernel_module` | object | Linux: `{"name": "aurora", "build_id": "...", "srcversion": "...", "params": {...}}` (`asahi` on kernels before the rename) |
-| `driver` | object | from the executor `--info`: `name`, `info` (driver info string), `version`, `api_version`, `mesa_sha` (Linux) |
-| `gpu` | object | `name`, `cores` when known, `family` |
+| `driver` | object | the executor's `--info` as printed, e.g. `api`, `device_name`, `driver_name`, `driver_info`, `driver_version`, `api_version` (Vulkan) or `api`, `device_name`, `gpu_family`, `hw_model` (Metal) |
+| `mesa_sha` | string | Mesa revision from the driver info (Linux), else `null` |
+| `gpu` | object | `name` |
 | `firmware` | string | GPU firmware version when visible, else `null` |
 | `date_utc` | string | ISO 8601 start time |
 | `host` | string | hostname |
 | `suite_sha` | string | `git rev-parse --short HEAD` of this repo at build time, `+dirty` when modified |
-| `runner` | object | `chunks`, `runs`, `run_ms`, `warmup_ms`, `env` (driver-relevant environment: `VK_DRIVER_FILES`, `MESA_*`, `HK_*`, `AGX_*`) |
+| `runner` | object | `plans` (not in the oldest records), `chunks`, `duration_s`, `env` (driver-relevant environment: `VK_DRIVER_FILES`, `MESA_*`, `AURORA_*`, `BOREALIS_*`, `GB_*` and others); the run controls are in the results |
 | `state_before` / `state_after` | object | thermal and clock snapshot: Linux `thermal` zones, `cpufreq`, GPU devfreq if any; macOS `pmset -g therm`, `powermetrics` GPU residency when `sudo -n` works |
 | `health` | object | Linux: GPU-related kernel log lines during the run, desktop alive; macOS: `null` |
 | `notes` | string | free text |
+| `publication` | object | only in some published records: what was changed or has to be known about the record |
+
+`tools/run-linux.sh` and `tools/run-macos.sh` write these fields, and all published
+records have them. `rt/tools/run-record.sh`, which runs only the ray-tracing plan,
+differs: `driver` has `name`, `info`, `version`, `api_version` and `mesa_sha` (Linux),
+`gpu` has more than `name`, `runner` has `plan`, `chunks` and `env`, there is no
+`mesa_sha` at the top, and `lane` is `rt`.
 
 ## results.jsonl (`gpubench-result/1`)
 
@@ -70,8 +78,15 @@ Rules:
 
 - `params` holds only parameters that change the work (never run controls
   such as `runs`). Two results describe the same benchmark exactly when
-  `lane`, `test`, `params`, `mode` and `depth` are equal; `tools/compare.py`
-  joins Linux and macOS on that key.
+  `lane`, `test`, `params`, `mode`, `depth`, `tag` and `stamps` are equal;
+  `tools/compare.py` joins Linux and macOS on that key.
+- `tag` and `stamps` are only there when the plan sets them (`rt.scene`). `tag`
+  tells apart rows that run the same configuration again, such as `sweep:blas`,
+  often with shorter windows. `stamps` is `frame` when the timed pass has only
+  frame start and end timestamps.
+- A record can hold a key more than once, for example after a second run into
+  the same directory. The comparison scripts use the last `ok` row, or the last
+  row if none is `ok`. `tools/performance-gate.py` refuses such a record.
 - `depth` is the total number of submissions in flight (see
   `suite/README.md`); tests without a depth axis use `1`.
 - Every metric has `unit`, `better` (`lower` or `higher`), `median`, `p5`,

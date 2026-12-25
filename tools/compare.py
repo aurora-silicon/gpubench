@@ -6,7 +6,7 @@
                      [--top 15] [--out FILE]
 
 A record is a directory with meta.json and results.jsonl (records/SCHEMA.md).
-Results are joined on (lane, test, params, mode, depth). The ratio is always
+Results are joined on (lane, test, params, mode, depth, tag, stamps). The ratio is always
 "A relative to B, >1 means A is worse": A/B for lower-is-better metrics and
 B/A for higher-is-better ones. With A = Linux and B = macOS, 1.30 means Linux
 takes 30% longer (or delivers 1/1.30 of the throughput).
@@ -14,12 +14,15 @@ takes 30% longer (or delivers 1/1.30 of the throughput).
 Some Direct3D and OpenGL cases share a key with a Metal case but time different
 work (NOT_COMPARABLE). Between those APIs, they get no ratio and stay out of the
 biggest gaps; their medians are still listed.
+
+A record can hold a key more than once (one_per_key). The rows that do not count
+are listed at the end.
 """
 import argparse
 import json
 import math
 import sys
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 DETAIL_METRICS = ["us_per_submit", "latency_us", "submit_cpu_us", "gpu_us", "gpu_gap_us",
@@ -81,10 +84,28 @@ def hint(test, metric, depth, mode):
     return ""
 
 
+def one_per_key(rows, key):
+    """The row that counts for each key, and (key, row) for every other row.
+
+    A second run into the same record repeats its keys, and older executors left tag and
+    stamps off a failed row. The last ok row counts, or the last row if none is ok.
+    """
+    counts, others = OrderedDict(), []
+    for r in rows:
+        k = key(r)
+        if k in counts:
+            if counts[k].get("status") == "ok" and r.get("status") != "ok":
+                others.append((k, r))
+                continue
+            others.append((k, counts[k]))
+        counts[k] = r
+    return counts, others
+
+
 def load(rec):
     rec = Path(rec)
     meta = json.loads((rec / "meta.json").read_text()) if (rec / "meta.json").exists() else {}
-    res = OrderedDict()
+    rows = []
     for line in (rec / "results.jsonl").read_text().splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -95,13 +116,14 @@ def load(rec):
             continue
         if r.get("schema") != "gpubench-result/1":
             continue
-        res[key(r)] = r
-    return meta, res
+        rows.append(r)
+    return meta, *one_per_key(rows, key)
 
 
 def key(r):
     params = tuple(sorted((r.get("params") or {}).items()))
-    return (r.get("lane", "suite"), r["test"], params, r.get("mode", "queue"), int(r.get("depth", 1)))
+    return (r.get("lane", "suite"), r["test"], params, r.get("mode", "queue"), int(r.get("depth", 1)),
+            r.get("tag") or "", r.get("stamps") or "")
 
 
 def record_api(rec, meta):
@@ -126,6 +148,12 @@ def not_comparable(apis, k):
         if k[1] == test and other & set(names) and all(params.get(p) == v for p, v in want.items()):
             return why
     return None
+
+
+def label(test, tag, stamps):
+    """The test's name with what tells its repeated rows apart."""
+    extra = ", ".join(x for x in (tag, stamps and f"stamps={stamps}") if x)
+    return f"{test} [{extra}]" if extra else test
 
 
 def pstr(params):
@@ -185,8 +213,8 @@ def main():
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
     la, lb = args.labels.split(",", 1)
-    ma, ra = load(args.a)
-    mb, rb = load(args.b)
+    ma, ra, repeated_a = load(args.a)
+    mb, rb, repeated_b = load(args.b)
     out = []
     w = out.append
     w(f"# {la} vs {lb}\n")
@@ -201,17 +229,17 @@ def main():
     apis = {record_api(args.a, ma), record_api(args.b, mb)}
     excluded = {k: why for k in keys if (why := not_comparable(apis, k))}
 
-    # ---- per-test summary: one row per (lane, test, params, mode), one column per depth
+    # ---- per-test summary: one row per key without the depth, one column per depth
     groups = OrderedDict()
     for k in keys:
-        groups.setdefault(k[:4], []).append(k)
+        groups.setdefault(k[:4] + k[5:], []).append(k)
     depths = sorted({k[4] for k in keys})
     w("## Summary (primary metric ratio per depth)\n")
     w("| test | params | mode | metric | " + " | ".join(f"d{d}" for d in depths) + " |")
     w("|---|---|---|---|" + "---|" * len(depths))
     gaps = []
     for g, ks in groups.items():
-        lane, test, params, mode = g
+        lane, test, params, mode, tag, stamps = g
         cells = {}
         metric = None
         for k in ks:
@@ -233,7 +261,7 @@ def main():
             cells[k[4]] = fratio(r)
             if r is not None:
                 gaps.append((r, k, mname, m_a.get("median"), m_b.get("median"), m_a.get("unit", "")))
-        name = test if lane == "suite" else f"{lane}:{test}"
+        name = label(test if lane == "suite" else f"{lane}:{test}", tag, stamps)
         w(f"| {name} | {pstr(params)} | {mode} | {metric or '-'} | "
           + " | ".join(cells.get(d, "") for d in depths) + " |")
     w("")
@@ -242,7 +270,7 @@ def main():
         w("These results share a key but time different work, so they have no ratio and are "
           "not in the gaps.\n")
         for k, why in excluded.items():
-            w(f"- {k[1]} {pstr(k[2])} {k[3]} d{k[4]}: {why}")
+            w(f"- {label(k[1], *k[5:])} {pstr(k[2])} {k[3]} d{k[4]}: {why}")
         w("")
 
     # ---- biggest gaps
@@ -251,15 +279,15 @@ def main():
     w(f"| test | params | mode | depth | metric | {la} | {lb} | ratio | points at |")
     w("|---|---|---|---|---|---|---|---|---|")
     for r, k, mname, va, vb, unit in gaps[: args.top]:
-        lane, test, params, mode, depth = k
-        w(f"| {test} | {pstr(params)} | {mode} | {depth} | {mname} ({unit}) | {fmt(va)} | {fmt(vb)} | {fratio(r)} "
+        lane, test, params, mode, depth, tag, stamps = k
+        w(f"| {label(test, tag, stamps)} | {pstr(params)} | {mode} | {depth} | {mname} ({unit}) | {fmt(va)} | {fmt(vb)} | {fratio(r)} "
           f"| {hint(test, mname, depth, mode)} |")
     w("")
 
     # ---- details: every metric of every joined result
     w("## Details (medians)\n")
     for g, ks in groups.items():
-        lane, test, params, mode = g
+        lane, test, params, mode, tag, stamps = g
         names = []
         for k in ks:
             for side in (ra[k], rb[k]):
@@ -267,7 +295,7 @@ def main():
                     if n not in names:
                         names.append(n)
         names.sort(key=lambda n: (DETAIL_METRICS.index(n) if n in DETAIL_METRICS else 99, n))
-        w(f"### {test} {pstr(params)} ({mode})\n")
+        w(f"### {label(test, tag, stamps)} {pstr(params)} ({mode})\n")
         w("| depth | metric | unit | " + f"{la} | {lb} | ratio |")
         w("|---|---|---|---|---|---|")
         for k in ks:
@@ -292,9 +320,22 @@ def main():
     if only_a or only_b:
         w("## Not joined\n")
         for k in only_a:
-            w(f"- only {la}: {k[1]} {pstr(k[2])} {k[3]} d{k[4]} ({ra[k].get('status')})")
+            w(f"- only {la}: {label(k[1], *k[5:])} {pstr(k[2])} {k[3]} d{k[4]} ({ra[k].get('status')})")
         for k in only_b:
-            w(f"- only {lb}: {k[1]} {pstr(k[2])} {k[3]} d{k[4]} ({rb[k].get('status')})")
+            w(f"- only {lb}: {label(k[1], *k[5:])} {pstr(k[2])} {k[3]} d{k[4]} ({rb[k].get('status')})")
+        w("")
+    if repeated_a or repeated_b:
+        w("## Repeated rows\n")
+        w("A record has these keys more than once. The last ok row counts, or the last row if none is "
+          "ok. These rows did not count.\n")
+        lines = Counter()
+        for name, repeated in ((la, repeated_a), (lb, repeated_b)):
+            for k, r in repeated:
+                why = r.get("reason") or r.get("error")
+                lines[f"- {name}: {label(k[1], *k[5:])} {pstr(k[2])} {k[3]} d{k[4]} "
+                      f"({r.get('status')}{f': {why}' if why else ''})"] += 1
+        for line, n in lines.items():
+            w(line + (f", {n} times" if n > 1 else ""))
         w("")
     text = "\n".join(out) + "\n"
     if args.out:

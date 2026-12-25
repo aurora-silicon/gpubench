@@ -11,9 +11,9 @@ The Vulkan and Metal executors use matching workloads, dimensions, queue depths,
 | [Neo / A18 Pro](records/neo/macos/20261023-25G83/) | macOS 26.6.2 (25G83) | 209 | 207 passed, 2 unsupported | 111 standard, 98 ray tracing |
 | [M5 Pro](records/m5-pro/macos/20261023-26B5086k/) | macOS 27.2 (26B5086k) | 82 | 82 passed | Standard core, heavy work, concurrency, and driver features |
 
-The Neo skips are Vulkan-only ray-tracing pipeline modes. M5 Pro ray-tracing, memory-allocation, and tiler-overflow sweeps were not run in this record. Results cover different test sets; compare matching configurations. Linux measurement records will be added after qualification.
+The Neo skips are Vulkan-only ray-tracing pipeline modes. M5 Pro ray-tracing, memory-allocation, and tiler-overflow sweeps were not run in this record. Results cover different test sets; compare matching configurations.
 
-[Record documentation](records/README.md) describes provenance, coverage, thermal data, and historical source revisions. Raw measurement values are retained unchanged.
+[Record documentation](records/README.md) lists the records of the other Macs and all Linux records, and describes provenance, coverage, thermal data, and historical source revisions. Raw measurement values are retained unchanged.
 
 ## Build and run
 

@@ -30,7 +30,7 @@ These are macOS measurements.
   - [J413 (M2 Air / G14G), Mesa e186063](j413/linux/20261216-7.3.0+-e186063/): 195 ok, 14 skip (12 `queues`, 2 `rt-pipe`).
   - [J473 (M2 mini / G14G), Mesa e186063](j473/linux/20261216-7.3.0+-e186063/): 195 ok, 14 skip (12 `queues`, 2 `rt-pipe`).
   - [J615 (M3 Air / G15G), Mesa e186063](j615/linux/20261216-7.3.0+-e186063/): 209 ok, 0 skip, 0 fail.
-  - [J615 (M3 Air / G15G), Mesa 32a0aee overlay](j615/linux/20261216-7.3.0+-32a0aee/): 209 ok, 0 skip, 0 fail (process-local Mesa `32a0aee893` overlay on saved `7.3.0+`, +5.0% overall and +38.9% `rt.other` over `e186063`).
+  - [J615 (M3 Air / G15G), Mesa 32a0aee overlay](j615/linux/20261216-7.3.0+-32a0aee/): 209 ok, 0 skip, 0 fail (process-local Mesa `32a0aee893` overlay on saved `7.3.0+`, +5.1% overall and +38.9% `rt.other` over `e186063`).
   - [J713 (M4 Air / G16G), Mesa e186063](j713/linux/20261216-7.3.0+-e186063/): 209 ok, 0 skip, 0 fail.
   - [J616s (M4 Pro / G16S), Mesa 07d1abe](j616s/linux/20261216-7.3.0+-07d1abe/): 208 ok, 1 fail (`rt.scene` `instances=4096` census mismatch).
   - [J616s (M4 Pro / G16S), Mesa 32a0aee overlay](j616s/linux/20261216-7.3.0+-32a0aee/): 208 ok, 1 fail (`rt.scene` `instances=4096` census mismatch; process-local Mesa `32a0aee893` overlay on saved `7.3.0+`, +37.5% `rt.other` and +32.3% `query` over `07d1abe`).
@@ -51,4 +51,4 @@ Publication adds licensing, portable build/runner cleanup, and documentation. Ho
 python3 tools/compare.py RECORD_A RECORD_B --labels A,B --out comparison.md
 ```
 
-Only matching `(lane, test, parameters, mode, depth)` configurations join. Do not treat a missing configuration as zero. Differences in hardware, OS version, clocks, thermal state, and compiler output must be considered before attributing a gap to a driver path. GPU timestamp passes can change scheduling and throughput; use the untimed primary metric for submission throughput and inspect timed results separately.
+Only matching `(lane, test, parameters, mode, depth, tag, stamps)` configurations join. Do not treat a missing configuration as zero. Differences in hardware, OS version, clocks, thermal state, and compiler output must be considered before attributing a gap to a driver path. GPU timestamp passes can change scheduling and throughput; use the untimed primary metric for submission throughput and inspect timed results separately.
