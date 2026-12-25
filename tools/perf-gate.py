@@ -46,6 +46,7 @@ ORDERS = ("ABBA", "BAAB")
 WINDOW = dict(warmup_ms=300, runs=3, run_ms=300)
 FLOOR = 0.03       # Changes below this never fail.
 WIDEST = 0.10      # A wider noise band could hide a real slowdown.
+REPEATS = 3        # Blocks measured again because another program used the GPU, per run.
 SWITCH = 0.06      # Above this band, stray processes are the likely cause: try the medians.
 EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
 
@@ -190,7 +191,14 @@ class Run:
             return self.once(case, "A")
 
     def block(self, case, order):
-        """Add one block, or drop the case with the reason."""
+        """Add one block, or drop the case with the reason. A block that another program disturbed is measured again."""
+        while (block := self.one_block(case, order)) is not None:
+            if not self.disturbed(case):
+                self.blocks.setdefault(case[0], []).append(block)
+                break
+
+    def one_block(self, case, order):
+        """One block, or None after dropping the case."""
         block = dict(A=[], B=[])
         try:
             for arm in order:
@@ -210,7 +218,23 @@ class Run:
             if arm == "B":
                 self.candidate_silent.add(case[0])
         else:
-            self.blocks.setdefault(case[0], []).append(block)
+            return block
+
+    def disturbed(self, case):
+        """Whether another program used the GPU during the block just measured and the block can be repeated.
+
+        Only that use decides, never the block's result. The flag moves to the
+        summary's `disturbed` list. Without a repeat left it stays a finding.
+        """
+        self.clients.check(self.journal.last_arm, self.journal.last_step)
+        done = self.summary.setdefault("disturbed", [])
+        if "used" not in self.clients.flagged or len(done) >= REPEATS:
+            return False
+        finding = next(f for f in self.summary["findings"] if f[1].startswith("other GPU clients used"))
+        self.summary["findings"].remove(finding)
+        self.clients.flagged.remove("used")
+        done.append(dict(case=case[0], reason=finding[1]))
+        return True
 
     def candidate(self, case):
         """One candidate process. A failure has to happen twice in a row to count, but a single one stays visible."""
@@ -361,7 +385,10 @@ def table(summary):
                          f"±{r['band']:.1%} | {words[r['verdict']]}{reason(r)} |")
         else:
             lines.append(f"| {name} | | | | | {words.get(r['verdict'], 'no data')}{reason(r)} |")
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    if again := summary.get("disturbed"):
+        text += f"\nMeasured again because another program used the GPU: {', '.join(d['case'] for d in again)}.\n"
+    return text
 
 
 def calibrate(paths):
