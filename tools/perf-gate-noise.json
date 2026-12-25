@@ -595,6 +595,43 @@
         "compute.image",
         4,
         "res=1080p"
+      ],
+      "rt-frame-materials": [
+        "rt.frame",
+        1,
+        "kind=materials"
+      ],
+      "vk-material": [
+        "render.material",
+        2,
+        "features=on"
+      ],
+      "vk-material-off": [
+        "render.material",
+        2,
+        "features=off"
+      ],
+      "vk-queue-sync": [
+        "sync.signal",
+        2,
+        "kind=queue",
+        "sema=binary"
+      ],
+      "vk-shadow": [
+        "render.shadow",
+        2,
+        "pos=matrix",
+        "inst=16384",
+        "res=2048"
+      ],
+      "vk-short-compute": [
+        "compute.light",
+        16
+      ],
+      "vk-short-render": [
+        "render.light",
+        16,
+        "kind=tri"
       ]
     },
     "noise": {
@@ -603,6 +640,7 @@
       "gl-postfx": 0.0025,
       "rt-cull": 0.0009,
       "rt-first-hit": 0.0007,
+      "rt-frame-materials": 0.0006,
       "rt-frame-pipeline": 0.0005,
       "rt-frame-query": 0.0008,
       "rt-rays": 0.0039,
@@ -611,7 +649,13 @@
       "vk-fp16": 0.0044,
       "vk-gbuffer": 0.0029,
       "vk-lighting": 0.002,
-      "vk-postfx": 0.004
+      "vk-material": 0.004,
+      "vk-material-off": 0.0015,
+      "vk-postfx": 0.004,
+      "vk-queue-sync": 0.005,
+      "vk-shadow": 0.0009,
+      "vk-short-compute": 0.0083,
+      "vk-short-render": 0.0062
     }
   },
   "j713": {
@@ -698,6 +742,43 @@
         "compute.image",
         4,
         "res=1080p"
+      ],
+      "rt-frame-materials": [
+        "rt.frame",
+        1,
+        "kind=materials"
+      ],
+      "vk-material": [
+        "render.material",
+        2,
+        "features=on"
+      ],
+      "vk-material-off": [
+        "render.material",
+        2,
+        "features=off"
+      ],
+      "vk-queue-sync": [
+        "sync.signal",
+        2,
+        "kind=queue",
+        "sema=binary"
+      ],
+      "vk-shadow": [
+        "render.shadow",
+        2,
+        "pos=matrix",
+        "inst=16384",
+        "res=2048"
+      ],
+      "vk-short-compute": [
+        "compute.light",
+        16
+      ],
+      "vk-short-render": [
+        "render.light",
+        16,
+        "kind=tri"
       ]
     },
     "noise": {
@@ -706,6 +787,7 @@
       "gl-postfx": 0.0084,
       "rt-cull": 0.0012,
       "rt-first-hit": 0.0013,
+      "rt-frame-materials": 0.0004,
       "rt-frame-pipeline": 0.0005,
       "rt-frame-query": 0.001,
       "rt-rays": 0.008,
@@ -714,7 +796,13 @@
       "vk-fp16": 0.0074,
       "vk-gbuffer": 0.0054,
       "vk-lighting": 0.0066,
-      "vk-postfx": 0.0063
+      "vk-material": 0.0039,
+      "vk-material-off": 0.0019,
+      "vk-postfx": 0.0063,
+      "vk-queue-sync": 0.0122,
+      "vk-shadow": 0.0029,
+      "vk-short-compute": 0.0145,
+      "vk-short-render": 0.0178
     }
   },
   "k114s": {
@@ -801,6 +889,43 @@
         "compute.image",
         4,
         "res=1080p"
+      ],
+      "rt-frame-materials": [
+        "rt.frame",
+        1,
+        "kind=materials"
+      ],
+      "vk-material": [
+        "render.material",
+        2,
+        "features=on"
+      ],
+      "vk-material-off": [
+        "render.material",
+        2,
+        "features=off"
+      ],
+      "vk-queue-sync": [
+        "sync.signal",
+        2,
+        "kind=queue",
+        "sema=binary"
+      ],
+      "vk-shadow": [
+        "render.shadow",
+        2,
+        "pos=matrix",
+        "inst=16384",
+        "res=2048"
+      ],
+      "vk-short-compute": [
+        "compute.light",
+        16
+      ],
+      "vk-short-render": [
+        "render.light",
+        16,
+        "kind=tri"
       ]
     },
     "noise": {
@@ -809,6 +934,7 @@
       "gl-postfx": 0.0013,
       "rt-cull": 0.0029,
       "rt-first-hit": 0.005,
+      "rt-frame-materials": 0.0004,
       "rt-frame-pipeline": 0.0026,
       "rt-frame-query": 0.0025,
       "rt-rays": 0.0092,
@@ -817,7 +943,13 @@
       "vk-fp16": 0.0147,
       "vk-gbuffer": 0.0009,
       "vk-lighting": 0.0023,
-      "vk-postfx": 0.0021
+      "vk-material": 0.0,
+      "vk-material-off": 0.0,
+      "vk-postfx": 0.0021,
+      "vk-queue-sync": 0.0025,
+      "vk-shadow": 0.0004,
+      "vk-short-compute": 0.0036,
+      "vk-short-render": 0.0026
     }
   }
 }
