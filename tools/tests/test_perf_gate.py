@@ -118,11 +118,16 @@ class Journal:
 
 
 class Clients:
+    disturb = staticmethod(lambda n: False)  # Whether another program used the GPU before the n-th check.
+
     def __init__(self, summary):
-        pass
+        self.findings, self.flagged, self.n = summary["findings"], set(), 0
 
     def check(self, arm, step):
-        pass
+        self.n += 1
+        if self.disturb(self.n) and "used" not in self.flagged:
+            self.flagged.add("used")
+            self.findings.append(("FLAG", f"other GPU clients used 66.0 ms of GPU time (check {self.n})"))
 
     finish = check
 
@@ -134,7 +139,7 @@ def noise_file(tmp_path, cases, warmup=300):
     return path
 
 
-def run_gate(monkeypatch, tmp_path, time_of, blocks=4, noise=None):
+def run_gate(monkeypatch, tmp_path, time_of, blocks=4, noise=None, summary=None):
     """Run the gate with `time_of(case, arm, n)` as the benchmark; n counts that arm's processes."""
     monkeypatch.setattr(gate.batch, "KernelJournal", Journal)
     monkeypatch.setattr(gate.batch, "GpuClients", Clients)
@@ -150,7 +155,8 @@ def run_gate(monkeypatch, tmp_path, time_of, blocks=4, noise=None):
     monkeypatch.setattr(gate, "measure", measure)
     args = gate.argparse.Namespace(base=("a", ""), candidate=("b", ""), bin=tmp_path, out=tmp_path, board="j700",
                                    noise=noise, blocks=blocks, warmup_ms=300, case=["vk-draws", "rt-rays"])
-    summary = dict(findings=[], kernel_faults=[])
+    summary = {} if summary is None else summary
+    summary.update(findings=[], kernel_faults=[])
     return gate.gate(args, summary), summary["cases"], seen
 
 
@@ -160,6 +166,43 @@ def test_slowdown_is_confirmed(monkeypatch, tmp_path):
     assert verdict == "FAIL"
     assert cases["vk-draws"]["verdict"] == "SLOWER" and cases["rt-rays"]["verdict"] == "SAME"
     assert seen["vk-draws", "B"] == 16 and seen["rt-rays", "B"] == 8  # Only the suspect ran again.
+
+
+@pytest.mark.parametrize("check", [2, 5])  # Within the first block and at its end.
+def test_a_disturbed_block_is_measured_again(check, monkeypatch, tmp_path):
+    # The two candidate processes of the first block take twice as long, as they might next to another program.
+    slow = lambda case, arm, n: 200 if (case, arm) == ("rt-rays", "B") and n <= 2 else 100
+    monkeypatch.setattr(Clients, "disturb", staticmethod(lambda n: n == check))
+    summary = {}
+    verdict, cases, seen = run_gate(monkeypatch, tmp_path, slow, summary=summary)
+    assert (verdict, summary["findings"]) == ("PASS", [])
+    assert [d["case"] for d in summary["disturbed"]] == ["rt-rays"]
+    assert cases["rt-rays"]["blocks"] == [0, 0, 0, 0] and seen["rt-rays", "B"] == 10
+    assert "Measured again because another program used the GPU: rt-rays." in gate.table(summary)
+
+
+def test_a_mac_that_is_never_quiet_stays_inconclusive(monkeypatch, tmp_path):
+    monkeypatch.setattr(Clients, "disturb", staticmethod(lambda n: True))
+    summary = {}
+    slower = lambda case, arm, n: 120 if arm == "B" else 100
+    assert run_gate(monkeypatch, tmp_path, slower, summary=summary)[0] == "INCONCLUSIVE"
+    assert len(summary["disturbed"]) == gate.REPEATS and len(summary["findings"]) == 1
+
+
+def test_a_slowdown_next_to_a_disturbed_block_still_fails(monkeypatch, tmp_path):
+    monkeypatch.setattr(Clients, "disturb", staticmethod(lambda n: n == 2))
+    slower = lambda case, arm, n: 120 if (case, arm) == ("rt-rays", "B") else 100
+    assert run_gate(monkeypatch, tmp_path, slower)[0] == "FAIL"
+
+
+def test_a_crash_in_a_disturbed_block_still_counts(monkeypatch, tmp_path):
+    def crash(case, arm, n):
+        if (case, arm) == ("rt-rays", "B"):
+            raise gate.batch.Regression("exited with status 1")
+        return 100
+    monkeypatch.setattr(Clients, "disturb", staticmethod(lambda n: n == 2))
+    verdict, cases, _ = run_gate(monkeypatch, tmp_path, crash)
+    assert (verdict, cases["rt-rays"]["verdict"]) == ("FAIL", "BROKEN")
 
 
 def test_one_off_slowdown_does_not_fail(monkeypatch, tmp_path):
