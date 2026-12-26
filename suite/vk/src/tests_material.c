@@ -16,6 +16,7 @@
 struct mat_state {
    struct gb_pipe pipe;
    struct gb_buf table;
+   uint32_t (*cpu_table)[4]; /* the check reads this: table.map may be uncached */
    struct gb_img img;
    uint32_t seed;
 };
@@ -86,7 +87,10 @@ mat_setup(struct gb_vk *vk, const struct gb_opts *o, char *err, size_t n)
    struct mat_state *st = calloc(1, sizeof(*st));
    if (!st) gb_die("out of memory");
    gb_buf_create(vk, ENTRIES * 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, &st->table);
-   fill_table(st->table.map, !strcmp(features, "on"));
+   st->cpu_table = malloc(ENTRIES * sizeof(*st->cpu_table));
+   if (!st->cpu_table) gb_die("out of memory");
+   fill_table(st->cpu_table, !strcmp(features, "on"));
+   memcpy(st->table.map, st->cpu_table, ENTRIES * sizeof(*st->cpu_table));
    gb_img_create(vk, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &st->img);
    VkCommandBuffer cb = gb_oneshot_begin(vk);
@@ -109,6 +113,7 @@ mat_teardown(struct gb_vk *vk, void *p)
    gb_pipe_destroy(vk, &st->pipe);
    gb_buf_destroy(vk, &st->table);
    gb_img_destroy(vk, &st->img);
+   free(st->cpu_table);
    free(st);
 }
 
@@ -147,7 +152,7 @@ mat_check(struct gb_vk *vk, void *p, struct gb_check *chk)
    if (!got || !want) gb_die("out of memory");
    gb_img_readback(vk, &st->img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, got, 4);
    for (size_t i = 0; i < pixels; i++)
-      want[i] = reference((const uint32_t (*)[4])st->table.map, i % st->img.w, i / st->img.w, st->seed);
+      want[i] = reference((const uint32_t (*)[4])st->cpu_table, i % st->img.w, i / st->img.w, st->seed);
    gb_check_words(chk, got, want, gb_crc32(want, 4 * pixels), pixels);
    free(got);
    free(want);
