@@ -39,6 +39,7 @@ These are macOS measurements.
   - [Neo (A18 Pro / G17P), Mesa 32a0aee overlay](neo/linux/20261216-7.3.0+-32a0aee/): 209 ok, 0 skip, 0 fail (process-local Mesa `32a0aee893` overlay enabling `VK_KHR_acceleration_structure`/`VK_KHR_ray_query` on saved `7.3.0+`).
   - [K114s (M5 Pro / G17S), Mesa e186063](k114s/linux/20261216-7.3.0+-e186063/): 209 ok, 0 skip, 0 fail.
   - [K114s (M5 Pro / G17S), Mesa 64e8a27 overlay](k114s/linux/20261216-7.3.0+-64e8a27/): 209 ok, 0 skip, 0 fail (Aurora Fedora Remix 44, process-local RTB-1 Mesa `64e8a270a7` overlay on saved `7.3.0+`; notes `rt.as_build` -31.8% / `fastbuild 1M` 3.89x regression vs `e186063`).
+- [J274 (M1 mini / G13G), Arch Linux ARM (Omarchy) / kernel 7.3.0-22-1-ARCH, Mesa d3ab9bb](j274/linux/20261229-7.3.0-22-1-ARCH-d3ab9bb/): Borealis Vulkan full baseline at suite `a81367e` (`suite/plan.txt` + `rt/plan.txt`, 209 rows, `--verify`): 195 ok, 14 skip (12 `queues`, 2 `rt-pipe`), 0 fail; idle desktop (Hyprland), AC power.
 
 ## Provenance
 

@@ -1,0 +1,94 @@
+{
+  "schema": "gpubench-record/1",
+  "device": "j274",
+  "os": "linux",
+  "os_version": "Arch Linux ARM",
+  "os_build": null,
+  "kernel": "7.3.0-22-1-ARCH",
+  "kernel_module": {
+    "name": "aurora",
+    "build_id": "48796c6cbde01345f4348529d287d1693b03c6b7",
+    "srcversion": null,
+    "params": {
+      "g16_vertex_clustering": "-1",
+      "g17_mesh_tvb_floor": "1",
+      "g18_app_a731": "0",
+      "g18_app_d514": "4294967295",
+      "g18_app_d62a": "1",
+      "g18_app_pool_test": "0",
+      "g18_app_preempt_mode": "1",
+      "g18_app_prepare_test": "0",
+      "g18_app_sma_pair": "393232",
+      "g18_app_sma_units": "0",
+      "g18_msaa4_fragment_word": "851977",
+      "m3_compute_batch_override": "0",
+      "m3_consistent_perf": "0",
+      "m3_mixed_batch": "0",
+      "m3_pipeline_depth": "0",
+      "m3_render_batch_budget_us": "18446744073709551615",
+      "m3_render_batch_override": "0",
+      "m3_render_internal_timestamps": "1",
+      "m3_render_stamp_coalesce": "0",
+      "m3_retire_mmio": "18446744073709551615"
+    }
+  },
+  "driver": {
+    "schema": "gpubench-info/1",
+    "api": "vulkan",
+    "device_name": "Apple M1 (G13G B1)",
+    "driver_name": "Borealis",
+    "driver_info": "Mesa 27.0.0-devel (git-d3ab9bb2a0), Borealis",
+    "api_version": "1.4.370",
+    "driver_version": "0x6863063",
+    "vendor_id": "0x10005",
+    "device_id": "0x8103",
+    "timestamp_period_ns": 1,
+    "queue_count": 1,
+    "device_local_heap_bytes": 8230273024
+  },
+  "mesa_sha": "d3ab9bb",
+  "gpu": {
+    "name": "Apple M1 (G13G B1)"
+  },
+  "firmware": null,
+  "date_utc": "2026-12-29T00:20:12Z",
+  "host": "j274",
+  "suite_sha": "a81367e",
+  "runner": {
+    "plans": "suite/plan.txt rt/plan.txt",
+    "chunks": "core-a,core-b,core-c,multi,feat,mem,tvb,rt-scene-a,rt-scene-b,rt-scene-c,rt-pipe,rt-stamps,rt-asbuild,rt-rays,rt-sweep-res,rt-sweep-reflective,rt-sweep-rpp,rt-sweep-bounces,rt-sweep-shadows,rt-sweep-tmax,rt-sweep-alpha,rt-sweep-mesh-tris,rt-sweep-instances,rt-sweep-water-tris,rt-sweep-dyn-patches,rt-sweep-blas,rt-sweep-tlas,rt-sweep-moving",
+    "env": {
+      "MESA_SHADER_CACHE_MAX_SIZE": "4G"
+    },
+    "duration_s": 790
+  },
+  "state_before": {
+    "thermal": {
+      "thermal_zone0:macsmc_soc_die": 44245
+    },
+    "cpufreq_khz": {
+      "policy0": 2064000,
+      "policy4": 3204000
+    },
+    "devfreq": {},
+    "loadavg": "0.90 0.58 0.40 1/1033 45479"
+  },
+  "state_after": {
+    "thermal": {
+      "thermal_zone0:macsmc_soc_die": 71153
+    },
+    "cpufreq_khz": {
+      "policy0": 2064000,
+      "policy4": 3204000
+    },
+    "devfreq": {},
+    "loadavg": "2.47 1.08 0.69 7/1211 67608"
+  },
+  "health": {
+    "gpu_log_lines": "",
+    "gpu_other_lines": "      2 aurora_sched seqno N not signalled after N ms, scanning out without it",
+    "desktop_alive": true,
+    "stopped": null
+  },
+  "notes": ""
+}
