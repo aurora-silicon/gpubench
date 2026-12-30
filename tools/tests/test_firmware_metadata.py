@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
 import importlib.util
-import json
 import os
 import re
 import shlex
@@ -134,6 +133,61 @@ def _run_macos(tmp_path: Path, profiler_stub: str | None) -> tuple[dict[str, obj
 @pytest.mark.parametrize(
     "dt_files, journal_lines, expected",
     [
+        ({"aurora,os-fw-version": b"27.4\x00"}, [], "27.4"),
+        ({"aurora,system-fw-version": b"  20457.80.49.0.1 \n\x00"}, [], "20457.80.49.0.1"),
+        (
+            {
+                "aurora,os-fw-version": b"27.4\x00",
+                "aurora,system-fw-version": b"20457.80.49.0.1\x00",
+            },
+            [],
+            "27.4",
+        ),
+        (
+            {
+                "aurora,os-fw-version": b"27.4\x00",
+                "asahi,os-fw-version": b"13.5\x00",
+                "asahi,system-fw-version": b"13822.1.2\x00",
+            },
+            [],
+            "27.4",
+        ),
+        (
+            {
+                "aurora,system-fw-version": b"20457.80.49.0.1\x00",
+                "asahi,os-fw-version": b"13.5\x00",
+            },
+            [],
+            "20457.80.49.0.1",
+        ),
+        (
+            {
+                "aurora,os-fw-version": b"\x00\n",
+                "aurora,system-fw-version": b"20457.80.49.0.1\x00",
+                "asahi,os-fw-version": b"13.5\x00",
+            },
+            [],
+            "20457.80.49.0.1",
+        ),
+        (
+            {
+                "aurora,os-fw-version": b"\x00",
+                "aurora,system-fw-version": b" \x00\n",
+                "asahi,os-fw-version": b"13.5\x00",
+            },
+            [],
+            "13.5",
+        ),
+        (
+            {
+                "aurora,os-fw-version": b"\x00",
+                "aurora,system-fw-version": b"\x00",
+                "asahi,os-fw-version": b" \x00\n",
+                "asahi,system-fw-version": b"13822.1.2\x00",
+            },
+            [],
+            "13822.1.2",
+        ),
         ({"asahi,os-fw-version": b"13.5\x00"}, [], "13.5"),
         (
             {
@@ -191,6 +245,35 @@ def test_macos_runner_firmware_falls_back_to_os_loader_version(tmp_path):
     profile = "      OS Loader Version: 13822.1.2\n"
     meta, _ = _run_macos(tmp_path, f"printf '%s' {shlex.quote(profile)}")
     assert meta["firmware"] == "13822.1.2"
+
+
+def test_macos_runner_firmware_preserves_colon_in_value(tmp_path):
+    profile = (
+        "Hardware:\n\n"
+        "    Hardware Overview:\n\n"
+        "      Model Name: MacBook Pro\n"
+        "      System Firmware Version: 20457.80.49: rev 1\n"
+        "      OS Loader Version: 20457.80.49: loader 1\n"
+        "      Serial Number (system): C02FAKE12345\n"
+        "      Hardware UUID: 11111111-2222-3333-4444-555555555555\n"
+        "      Provisioning UDID: 00008120-0011223344556677\n"
+    )
+    meta, raw_text = _run_macos(tmp_path, f"printf '%s' {shlex.quote(profile)}")
+    assert meta["firmware"] == "20457.80.49: rev 1"
+    for forbidden in ("C02FAKE12345", "11111111-2222-3333-4444-555555555555", "00008120-0011223344556677"):
+        assert forbidden not in raw_text
+
+
+def test_macos_runner_os_loader_preserves_colon_in_value(tmp_path):
+    profile = (
+        "      OS Loader Version: 20457.80.49: rev 1\n"
+        "      Serial Number (system): C02FAKE12345\n"
+        "      Hardware UUID: 11111111-2222-3333-4444-555555555555\n"
+    )
+    meta, raw_text = _run_macos(tmp_path, f"printf '%s' {shlex.quote(profile)}")
+    assert meta["firmware"] == "20457.80.49: rev 1"
+    for forbidden in ("C02FAKE12345", "11111111-2222-3333-4444-555555555555"):
+        assert forbidden not in raw_text
 
 
 def test_macos_runner_firmware_null_when_unavailable(tmp_path):
