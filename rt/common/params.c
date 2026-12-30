@@ -219,7 +219,7 @@ static void usage(const char *exe)
       "  --depths 1,2,..  --mode queue  --param key=value (repeatable)\n"
       "  --warmup-ms N  --runs N  --run-ms N  --timestamps on|off  --device N\n"
       "Run controls: --frames N (fixed submissions per window), --png PATH, --shader-stats, --tag T,\n"
-      "  --stamps pass|frame (rt.scene timed pass: per-pass stamps, default, or frame start/end only),\n"
+      "  --stamps pass|frame (rt.scene timed pass: per-pass timing, default, or whole-frame timing),\n"
       "  --window [--window-seconds N], --verbose, --preset-file PATH, --list-presets\n"
       "Scene parameters (--param k=v or --k v):\n"
       "  preset=raster|light|medium|solarbay|heavy|extreme  res=WxH|720p|1080p|1440p|2160p\n"

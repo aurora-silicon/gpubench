@@ -16,7 +16,7 @@ rt-scene-c     rt    rt.scene     --param preset=extreme
 rt-pipe        rt    rt.scene     --param preset=medium --param trace=pipeline
 rt-pipe        rt    rt.scene     --param preset=solarbay --param trace=pipeline
 
-# What per-pass GPU timestamps cost: the same frames with frame start/end stamps only.
+# What per-pass GPU timestamps cost: time the whole frame (Metal also samples composite start).
 rt-stamps      rt    rt.scene     --param preset=light --stamps frame --tag stamps-frame
 rt-stamps      rt    rt.scene     --param preset=medium --stamps frame --tag stamps-frame
 

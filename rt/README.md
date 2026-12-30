@@ -204,6 +204,11 @@ Scene parameters: `res` (WxH or 720p/1080p/1440p/2160p), `mesh-tris`, `meshes`, 
   passes; pass i = stamp(i+1) - stamp(i). Metal: counter sample buffers at encoder boundaries
   (`MTLCounterSamplingPointAtStageBoundary`), with the same boundary arithmetic; Metal also
   reports `gpu_cb_us` (`GPUEndTime - GPUStartTime`).
+- With `--stamps frame`, Metal measures `gpu_us` from the first encoder's start to the last
+  encoder's end. It also samples the start of the final composite pass because an end-only
+  compute sample can fail the command buffer. That extra sample is discarded. Allow for its
+  cost when comparing timestamp overhead with Vulkan, which takes just the two frame samples.
+  If no valid counter samples are available, Metal falls back to command-buffer timing.
 - AS build flags map one to one: `static` = PREFER_FAST_TRACE / `MTLAccelerationStructureUsageNone`,
   `refit` = ALLOW_UPDATE / `Refit`, `rebuild` = PREFER_FAST_BUILD / `PreferFastBuild`. Opaque
   geometry is marked opaque on both sides; the sails are non-opaque with no duplicate any-hit.

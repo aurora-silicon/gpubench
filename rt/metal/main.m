@@ -311,7 +311,7 @@ typedef struct mscene {
    int census;
    rt_vec pass_us[NPASS], frame_us;
    double init_ms[3], init_wall_ms;
-   int frame_mode;   /* --stamps frame: sample only the first encoder's start and the last one's end */
+   int frame_mode;   /* --stamps frame: measure from the first encoder's start to the last one's end */
    int first_sample; /* S_DEF0 / S_TLAS0 / S_GB0: the first encoder of the frame being recorded */
 } mscene;
 
@@ -494,7 +494,9 @@ static int create_scene(mscene *s, uint32_t nslots)
 static NSUInteger si(mscene *s, uint32_t slot, int timed, int idx)
 {
    if (!timed || !s->ts_ok) return MTLCounterDontSample;
-   if (s->frame_mode && idx != s->first_sample && idx != S_COMP1) return MTLCounterDontSample;
+   /* An end-only compute sample fails the command buffer on M5 Pro (macOS 27.2.1).
+    * Pair the composite end with its start. Only the frame endpoints enter gpu_us. */
+   if (s->frame_mode && idx != s->first_sample && idx != S_COMP0 && idx != S_COMP1) return MTLCounterDontSample;
    return (NSUInteger)(slot * NSAMP + idx);
 }
 

@@ -63,7 +63,7 @@ typedef struct rt_run {
    char mode[16];
    uint32_t warmup_ms, runs, run_ms;   /* UINT32_MAX until rt_run_defaults() */
    int timestamps;
-   int stamps_frame;       /* --stamps frame: only frame start/end stamps (no per-pass splits) */
+   int stamps_frame;       /* --stamps frame: report whole-frame timing without per-pass splits */
    int device;
    uint32_t frames;        /* nonzero: fixed submissions per window instead of run_ms (short checks) */
    int shader_stats;
