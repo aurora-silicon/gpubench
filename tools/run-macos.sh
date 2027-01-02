@@ -63,13 +63,13 @@ state_json() {
 }
 
 macos_firmware() { # System Firmware Version (or OS Loader Version) from hardware profile
-  LC_ALL=C system_profiler SPHardwareDataType 2>/dev/null | LC_ALL=C awk -F': ' '
+  LC_ALL=C system_profiler SPHardwareDataType 2>/dev/null | LC_ALL=C awk '
     /^[[:space:]]*System Firmware Version:/ {
-      v = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+      v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
       if (v != "") sys = v
     }
     /^[[:space:]]*OS Loader Version:/ {
-      v = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+      v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
       if (v != "") loader = v
     }
     END {

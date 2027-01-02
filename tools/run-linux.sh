@@ -139,7 +139,7 @@ desktop_alive() {
 
 linux_firmware() { # OS/system firmware version from device tree, else GPU kernel log
   local prop dir path v
-  for prop in asahi,os-fw-version asahi,system-fw-version; do
+  for prop in aurora,os-fw-version aurora,system-fw-version asahi,os-fw-version asahi,system-fw-version; do
     if [ -n "${_GB_DT_CHOSEN_DIR:-}" ]; then
       path="$_GB_DT_CHOSEN_DIR/$prop"
       if [ -r "$path" ]; then
